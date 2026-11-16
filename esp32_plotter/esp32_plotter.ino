@@ -327,7 +327,29 @@ void cmdTask(void* param) {
    POST /clear   → Xóa file SPIFFS
    *             → Captive portal: redirect về / (bớt cảnh báo Android/iOS)
    ================================================================ */
+/* CORS: cho phep web chay tren laptop (mo index.html tu file://) goi
+   /gcode, /stop, /cmd. Web gui text/plain nen la "simple request";
+   OPTIONS chi de phong khi trinh duyet van gui preflight (Private Network Access). */
+static void sendCors(AsyncWebServerRequest* req, int code, const char* body) {
+  AsyncWebServerResponse* res = req->beginResponse(code, "text/plain", body);
+  res->addHeader("Access-Control-Allow-Origin", "*");
+  req->send(res);
+}
+static void sendPreflight(AsyncWebServerRequest* req) {
+  AsyncWebServerResponse* res = req->beginResponse(204);
+  res->addHeader("Access-Control-Allow-Origin", "*");
+  res->addHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+  res->addHeader("Access-Control-Allow-Headers", "Content-Type");
+  res->addHeader("Access-Control-Allow-Private-Network", "true");
+  res->addHeader("Access-Control-Max-Age", "600");
+  req->send(res);
+}
+
 void setupServer() {
+
+  server.on("/gcode", HTTP_OPTIONS, sendPreflight);
+  server.on("/cmd",   HTTP_OPTIONS, sendPreflight);
+  server.on("/stop",  HTTP_OPTIONS, sendPreflight);
 
   server.on("/", HTTP_GET, [](AsyncWebServerRequest* req) {
     req->send_P(200, "text/html", UI);
@@ -344,7 +366,7 @@ void setupServer() {
       // Đang chạy job → body đã bị bỏ qua; KHÔNG queue lại file cũ
       if (uploadRejected || gRunning) {
         uploadRejected = false;
-        req->send(409, "text/plain", "busy: job running");
+        sendCors(req, 409, "busy: job running");
         Serial.println("[ESP] Upload rejected: job running");
         return;
       }
@@ -354,12 +376,12 @@ void setupServer() {
       if (chk) chk.close();
 
       if (sz == 0) {
-        req->send(400, "text/plain", "empty file");
+        sendCors(req, 400, "empty file");
         Serial.println("[ESP] Upload failed: empty");
         return;
       }
       Serial.printf("[ESP] Upload complete: %u bytes — queuing job\n", (unsigned)sz);
-      req->send(200, "text/plain", "ok");
+      sendCors(req, 200, "ok");
       int sig = 1;
       xQueueSend(jobQueue, &sig, 0);
     },
@@ -388,7 +410,7 @@ void setupServer() {
 
   /* POST /cmd — chặn khi đang chạy HOẶC đang upload (tránh race) */
   server.on("/cmd", HTTP_POST,
-    [](AsyncWebServerRequest* req) { req->send(200, "text/plain", "ok"); },
+    [](AsyncWebServerRequest* req) { sendCors(req, 200, "ok"); },
     NULL,
     [](AsyncWebServerRequest* req, uint8_t* data, size_t len,
        size_t index, size_t total) {
@@ -408,7 +430,7 @@ void setupServer() {
       PICO_SERIAL.println("STOP");
       xSemaphoreGive(picoMutex);
     }
-    req->send(200, "text/plain", "ok");
+    sendCors(req, 200, "ok");
     Serial.println("[ESP] STOP");
   });
 
