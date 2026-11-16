@@ -49,6 +49,7 @@ struct CmdJob { char line[192]; };
 File uploadFile;
 volatile bool uploadInProgress = false;
 volatile bool uploadRejected   = false;   // upload tới lúc đang chạy job → trả 409
+volatile bool uploadFailed     = false;   // SPIFFS không đủ chỗ / ghi thiếu → trả 507, không chạy
 
 /* ================================================================
    WEB UI
@@ -371,6 +372,15 @@ void setupServer() {
         return;
       }
 
+      // Ghi thiếu (SPIFFS đầy) → xóa file dở, KHÔNG queue job
+      if (uploadFailed) {
+        uploadFailed = false;
+        SPIFFS.remove(GCODE_FILE);
+        sendCors(req, 507, "spiffs full");
+        Serial.println("[ESP] Upload failed: SPIFFS full, file removed");
+        return;
+      }
+
       File chk = SPIFFS.open(GCODE_FILE, FILE_READ);
       size_t sz = chk ? chk.size() : 0;
       if (chk) chk.close();
@@ -391,15 +401,27 @@ void setupServer() {
       if (index == 0) {
         uploadRejected = gRunning;
         if (uploadRejected) return;
+        uploadFailed = false;
         SPIFFS.remove(GCODE_FILE);
+        // Chừa lề 10%: SPIFFS cần thêm chỗ cho metadata/khối
+        size_t freeB = SPIFFS.totalBytes() - SPIFFS.usedBytes();
+        if ((double)total > freeB * 0.9) {
+          uploadFailed = true;
+          Serial.printf("[ESP] Upload too big: %u > 90%% of %u free\n", (unsigned)total, (unsigned)freeB);
+          return;
+        }
         uploadFile = SPIFFS.open(GCODE_FILE, FILE_WRITE);
-        if (!uploadFile) { Serial.println("[ESP] Cannot open file for write!"); return; }
+        if (!uploadFile) { uploadFailed = true; Serial.println("[ESP] Cannot open file for write!"); return; }
         uploadInProgress = true;
         Serial.printf("[ESP] Upload start: %u bytes total\n", (unsigned)total);
       }
-      if (uploadFile && uploadInProgress) {
+      // Đã lỗi → bỏ qua các chunk sau, không ghi thêm
+      if (uploadFile && uploadInProgress && !uploadFailed) {
         size_t w = uploadFile.write(data, len);
-        if (w != len) Serial.printf("[ESP] Write short: %u/%u\n", (unsigned)w, (unsigned)len);
+        if (w != len) {
+          uploadFailed = true;
+          Serial.printf("[ESP] Write short: %u/%u\n", (unsigned)w, (unsigned)len);
+        }
       }
       if (index + len >= total) {
         if (uploadFile) { uploadFile.flush(); uploadFile.close(); }
