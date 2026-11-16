@@ -1,174 +1,189 @@
 <!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Image to G-Code ESP Sender</title>
-    <link rel="stylesheet" href="./styles.css" />
-  </head>
-  <body>
-    <main class="app-shell">
-      <header class="topbar">
-        <div>
-          <h1>Image to G-Code</h1>
-          <p>Convert JPEG/PNG line art into plotter G-code and stream it to ESP32 FluidNC/GRBL.</p>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Ảnh sang G-code</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>Ảnh → G-code</h1>
+      <span class="sub">Máy vẽ ESP32 + Pico · ảnh đường nét</span>
+    </div>
+    <div class="conn">
+      <label class="inline">ESP32
+        <input id="espHost" type="text" value="192.168.4.1" spellcheck="false" />
+      </label>
+      <button id="btnConnect" class="btn">Kết nối</button>
+      <span id="connPill" class="pill">Chưa kết nối</span>
+      <span id="machineStatus" class="pill muted">—</span>
+      <span id="penPos" class="mono muted">X — Y —</span>
+    </div>
+  </header>
+  <div id="stopWarn" class="stop-warn" role="alert" hidden></div>
+
+  <div class="layout">
+    <!-- ================= THÔNG SỐ ================= -->
+    <aside class="settings" id="settings">
+      <details open>
+        <summary>Xử lý ảnh</summary>
+        <label class="row">Ngưỡng
+          <span class="slider">
+            <input data-key="threshold" type="range" min="1" max="254" value="128" />
+            <output id="thresholdOut">128</output>
+          </span>
+        </label>
+        <label class="check"><input data-key="autoThreshold" type="checkbox" checked /> Ngưỡng tự động (Otsu)</label>
+        <label class="check"><input data-key="invert" type="checkbox" /> Đảo màu (nét trắng trên nền đen)</label>
+        <label class="row">Làm mờ
+          <select data-key="blur"><option value="0">Không</option><option value="1" selected>Nhẹ</option><option value="2">Vừa</option></select>
+        </label>
+        <label class="row">Bỏ đốm nhỏ hơn <span class="unit-in"><input data-key="minSpeckPx" type="number" min="0" step="1" value="40" /> px²</span></label>
+        <p class="hint">Diện tích tính ở độ phân giải 1000 px (tự co giãn). Bụi scan thường &lt; 30, dấu tiếng Việt &gt; 70.</p>
+        <label class="row"><span class="check-in"><input data-key="fillHoles" type="checkbox" checked /> Lấp lỗ nhỏ hơn</span> <span class="unit-in"><input data-key="fillHolesPx" type="number" min="1" step="1" value="10" /> px²</span></label>
+        <label class="row">Độ phân giải xử lý <span class="unit-in"><input data-key="maxProcessPx" type="number" min="200" max="3000" step="100" value="1000" /> px</span></label>
+      </details>
+
+      <details open>
+        <summary>Chế độ vector hóa</summary>
+        <div class="seg" role="radiogroup" aria-label="Chế độ">
+          <label><input type="radio" name="mode" data-key="mode" value="centerline" checked /><span>Đường tâm</span></label>
+          <label><input type="radio" name="mode" data-key="mode" value="contour" /><span>Đường viền</span></label>
         </div>
-        <div class="status-pill" id="connectionStatus">Disconnected</div>
-      </header>
+        <p class="hint">Đường tâm: một nét bút cho mỗi nét vẽ. Đường viền: vẽ quanh mép nét — dùng khi nét trong ảnh rất dày.</p>
+        <label class="row">Cắt gai ngắn hơn <span class="unit-in"><input data-key="spurPx" type="number" min="0" step="1" value="0" /> px</span></label>
+        <p class="hint">0 = tự động theo độ dày nét tại từng nút giao.</p>
+        <label class="row"><span class="check-in"><input data-key="smooth" type="checkbox" checked /> Làm mượt</span> <span class="unit-in"><input data-key="smoothIter" type="number" min="1" max="10" step="1" value="2" /> lần</span></label>
+        <label class="check" id="dotsRow"><input data-key="dotsAsCircles" type="checkbox" checked /> Chấm đặc → vòng tròn nhỏ (tắt: bỏ chấm)</label>
+      </details>
 
-      <section class="workspace-grid">
-        <aside class="panel controls-panel" aria-label="Conversion controls">
-          <div class="control-group">
-            <label class="file-drop" for="imageInput">
-              <input id="imageInput" type="file" accept="image/png,image/jpeg,image/webp" />
-              <span class="file-drop__title">Choose image</span>
-              <span class="file-drop__hint" id="fileName">PNG, JPEG, or WebP</span>
-            </label>
+      <details open>
+        <summary>Kích thước &amp; vùng vẽ</summary>
+        <div class="grid2">
+          <label>Gốc X (mm)<input data-key="areaX" type="number" step="1" value="10" /></label>
+          <label>Gốc Y (mm)<input data-key="areaY" type="number" step="1" value="10" /></label>
+          <label>Rộng (mm)<input data-key="areaW" type="number" min="1" step="1" value="380" /></label>
+          <label>Cao (mm)<input data-key="areaH" type="number" min="1" step="1" value="380" /></label>
+        </div>
+        <label class="row">Lề <span class="unit-in"><input data-key="margin" type="number" min="0" step="1" value="5" /> mm</span></label>
+        <label class="row">Kích thước bản vẽ
+          <select data-key="sizeMode">
+            <option value="fit" selected>Vừa vùng vẽ</option>
+            <option value="width">Theo chiều rộng</option>
+            <option value="height">Theo chiều cao</option>
+          </select>
+        </label>
+        <label class="row" id="sizeMmRow">Kích thước <span class="unit-in"><input data-key="sizeMm" type="number" min="1" step="1" value="200" /> mm</span></label>
+        <label class="check"><input data-key="cropToContent" type="checkbox" checked /> Bỏ nền trắng thừa quanh hình</label>
+        <div class="grid2">
+          <label>Khung máy rộng<input data-key="frameW" type="number" min="1" step="1" value="400" /></label>
+          <label>Khung máy cao<input data-key="frameH" type="number" min="1" step="1" value="400" /></label>
+        </div>
+      </details>
+
+      <details open>
+        <summary>Tối ưu đường đi</summary>
+        <label class="row">Dung sai RDP <span class="unit-in"><input data-key="rdpTol" type="number" min="0" step="0.05" value="0.25" /> mm</span></label>
+        <label class="row">Bỏ nét ngắn hơn <span class="unit-in"><input data-key="minStrokeMm" type="number" min="0" step="0.5" value="1" /> mm</span></label>
+        <label class="row">Nối đầu mút gần hơn <span class="unit-in"><input data-key="joinTolMm" type="number" min="0" step="0.1" value="0.5" /> mm</span></label>
+        <label class="check"><input data-key="optimizeOrder" type="checkbox" checked /> Sắp thứ tự nét (láng giềng gần nhất)</label>
+      </details>
+
+      <details open>
+        <summary>Tốc độ &amp; file</summary>
+        <label class="row">Feed vẽ <span class="unit-in"><input data-key="drawFeed" type="number" min="60" max="4800" step="100" value="3000" /> mm/min</span></label>
+        <label class="row">Feed chạy không <span class="unit-in"><input data-key="travelFeed" type="number" min="60" max="4800" step="100" value="4800" /> mm/min</span></label>
+        <label class="row">Feed tối đa <span class="unit-in"><input data-key="maxFeed" type="number" min="60" max="4800" step="100" value="4800" /> mm/min</span></label>
+        <label class="row">Nhấc/hạ bút <span class="unit-in"><input data-key="penTimeMs" type="number" min="0" step="1" value="552" /> ms</span></label>
+        <p class="hint">Theo pico_cnc.ino: (105−50−1)·8 ms + 120 ms settle = 552 ms.</p>
+        <label class="row">Trễ mỗi dòng <span class="unit-in"><input data-key="lineOverheadMs" type="number" min="0" step="1" value="8" /> ms</span></label>
+        <p class="hint">ESP32 gửi từng dòng và chờ "ok" từ Pico qua UART 115200. Ước lượng — hiệu chỉnh sau khi đo một job thật.</p>
+        <label class="row">Chặn gửi khi file vượt <span class="unit-in"><input data-key="maxFileKB" type="number" min="10" step="50" value="1000" /> KB</span></label>
+      </details>
+      <button id="btnReset" class="btn ghost small">Khôi phục mặc định</button>
+    </aside>
+
+    <!-- ================= QUY TRÌNH ================= -->
+    <main class="flow">
+      <section class="card" id="cardInput">
+        <h2><span class="step">1</span> Ảnh đầu vào</h2>
+        <label class="drop" id="dropZone">
+          <input id="fileInput" type="file" accept="image/png,image/jpeg,image/webp,image/bmp" />
+          <img id="srcThumb" alt="" hidden />
+          <span class="drop-text" id="dropText"><b>Chọn ảnh</b> hoặc kéo thả vào đây<br /><small>PNG · JPEG · WebP — tranh nét, chữ viết, sketch đen trắng</small></span>
+        </label>
+        <div class="meta mono" id="srcMeta">—</div>
+      </section>
+
+      <section class="card" id="cardBinary">
+        <h2><span class="step">2</span> Sau phân ngưỡng
+          <label class="check inline-check"><input id="showVectors" type="checkbox" checked /> Hiện đường vector</label>
+        </h2>
+        <div class="canvas-wrap checker"><canvas id="binCanvas"></canvas></div>
+        <div class="meta mono" id="binMeta">—</div>
+      </section>
+
+      <section class="card" id="cardPreview">
+        <h2><span class="step">3</span> Xem trước đường vẽ
+          <span class="legend"><i class="lg-draw"></i>nét vẽ <i class="lg-travel"></i>chạy không <i class="lg-area"></i>vùng vẽ <i class="lg-pen"></i>bút</span>
+        </h2>
+        <div class="canvas-wrap preview-wrap">
+          <canvas id="previewCanvas"></canvas>
+          <canvas id="penCanvas"></canvas>
+        </div>
+        <div class="stats" id="stats"></div>
+      </section>
+
+      <section class="card" id="cardSend">
+        <h2><span class="step">4</span> Gửi &amp; điều khiển</h2>
+        <div id="validation" class="validation"></div>
+        <div class="actions">
+          <button id="btnSend" class="btn primary" disabled>Gửi lên máy</button>
+          <button id="btnStop" class="btn danger">STOP</button>
+          <button id="btnDownload" class="btn" disabled>Tải .gcode</button>
+          <button id="btnCalib" class="btn" title="Sinh G-code đo độ chính xác máy: vuông 100 mm, tròn Ø80 (360 cạnh), vạch song song 2…0,2 mm">Mẫu hiệu chuẩn</button>
+          <button id="btnExtFile" class="btn" title="Mở file .gcode làm sẵn: kiểm tra tương thích firmware, xem trước, ước lượng thời gian rồi mới gửi">Gửi file .gcode có sẵn</button>
+          <input id="extFileInput" type="file" accept=".gcode,.nc,.ngc,.gc,.txt" hidden />
+        </div>
+        <div class="control">
+          <div class="jog">
+            <span></span><button class="btn jogb" data-jog="0,1" title="Y+">▲</button><span></span>
+            <button class="btn jogb" data-jog="-1,0" title="X−">◀</button>
+            <button class="btn jogb home" id="btnHome" title="G28: nhấc bút, về gốc logic (0,0). Máy không có công tắc hành trình.">⌂</button>
+            <button class="btn jogb" data-jog="1,0" title="X+">▶</button>
+            <span></span><button class="btn jogb" data-jog="0,-1" title="Y−">▼</button><span></span>
           </div>
-
-          <div class="control-group">
-            <h2>Image</h2>
-            <label>
-              Threshold
-              <input id="threshold" type="range" min="0" max="255" value="145" />
-              <span id="thresholdValue">145</span>
+          <div class="control-side">
+            <label class="row">Bước jog
+              <select id="jogStep"><option>0.1</option><option>1</option><option selected>10</option><option>50</option></select>
             </label>
-            <label class="checkbox-row">
-              <input id="invert" type="checkbox" />
-              Invert dark/light
-            </label>
-            <label class="checkbox-row">
-              <input id="centerline" type="checkbox" checked />
-              Merge adjacent lines
-            </label>
-            <label>
-              Max processing size
-              <input id="maxProcessSize" type="number" min="128" max="2400" step="64" value="900" />
-            </label>
-          </div>
-
-          <div class="control-group">
-            <h2>Machine</h2>
-            <div class="two-col">
-              <label>
-                Width mm
-                <input id="workWidth" type="number" min="1" step="1" value="120" />
-              </label>
-              <label>
-                Height mm
-                <input id="workHeight" type="number" min="1" step="1" value="80" />
-              </label>
-            </div>
-            <label class="checkbox-row">
-              <input id="keepAspect" type="checkbox" checked />
-              Keep aspect ratio
-            </label>
-            <label class="checkbox-row">
-              <input id="invertY" type="checkbox" checked />
-              Invert Y axis
-            </label>
-            <label>
-              Simplify tolerance mm
-              <input id="simplifyTolerance" type="number" min="0" step="0.05" value="0.35" />
-            </label>
-            <label>
-              Line smoothing
-              <input id="lineSmoothing" type="range" min="0" max="3" step="1" value="1" />
-              <span id="lineSmoothingValue">1</span>
-            </label>
-            <div class="two-col">
-              <label>
-                Travel feed
-                <input id="travelFeed" type="number" min="1" step="10" value="2400" />
-              </label>
-              <label>
-                Draw feed
-                <input id="drawFeed" type="number" min="1" step="10" value="900" />
-              </label>
-            </div>
-          </div>
-
-          <div class="control-group">
-            <h2>Pen</h2>
-            <label>
-              Pen up command
-              <input id="penUp" type="text" value="G0 Z5" spellcheck="false" />
-            </label>
-            <label>
-              Pen down command
-              <input id="penDown" type="text" value="G1 Z0 F300" spellcheck="false" />
-            </label>
-            <div class="segmented" role="group" aria-label="Pen presets">
-              <button type="button" data-preset="z">Z pen</button>
-              <button type="button" data-preset="laser">M3/M5</button>
-            </div>
-          </div>
-
-          <div class="control-group">
-            <h2>ESP Sender</h2>
-            <label>
-              WebSocket URL
-              <input id="wsUrl" type="text" value="ws://192.168.4.1:81/" spellcheck="false" />
-            </label>
-            <label>
-              Connection mode
-              <select id="wsMode">
-                <option value="auto" selected>Auto detect</option>
-                <option value="may-ve-http">Máy Vẽ HTTP API</option>
-                <option value="raw">Raw GRBL WebSocket</option>
-                <option value="webui-v3">FluidNC WebUI v3</option>
-              </select>
-            </label>
-            <div class="button-row">
-              <button id="connectBtn" type="button">Connect</button>
-              <button id="disconnectBtn" type="button" disabled>Disconnect</button>
-            </div>
-            <div class="button-row">
-              <button id="sendBtn" type="button" disabled>Send job</button>
-              <button id="pauseBtn" type="button" disabled>Pause</button>
-              <button id="resumeBtn" type="button" disabled>Resume</button>
-            </div>
-            <div class="button-row">
-              <button id="statusBtn" type="button" disabled>Status</button>
-              <button id="resetBtn" type="button" disabled>Reset</button>
+            <div class="actions">
+              <button id="btnSetZero" class="btn small" title="G92 X0 Y0: lấy vị trí bút hiện tại làm gốc (0,0)">Set Zero</button>
+              <button id="btnPenUp" class="btn small">Nhấc bút</button>
+              <button id="btnPenDown" class="btn small">Hạ bút</button>
+              <button id="btnMotorsOff" class="btn small" title="M18: tắt motor — trục quay tự do, MẤT vị trí. Sau đó phải đưa bút về gốc và Set Zero lại.">Tắt motor</button>
             </div>
           </div>
-        </aside>
-
-        <section class="preview-panel" aria-label="Preview">
-          <div class="preview-toolbar">
-            <div>
-              <h2>Preview</h2>
-              <p id="jobStats">Upload an image to generate toolpaths.</p>
-            </div>
-            <div class="button-row">
-              <button id="regenerateBtn" type="button">Regenerate</button>
-              <button id="downloadBtn" type="button" disabled>Download G-code</button>
-            </div>
+        </div>
+        <div class="console">
+          <label for="cmdInput" class="muted">Lệnh trực tiếp — gửi qua /cmd (tối đa 191 byte, không tự về Home)</label>
+          <div class="console-row">
+            <input id="cmdInput" type="text" class="mono" placeholder="G1 X50 Y50 F3000" spellcheck="false" autocomplete="off" />
+            <button id="btnCmdSend" class="btn">Gửi lệnh</button>
           </div>
-          <div class="canvas-wrap">
-            <canvas id="previewCanvas" width="1200" height="800"></canvas>
-          </div>
-        </section>
-
-        <section class="panel gcode-panel" aria-label="G-code output">
-          <div class="panel-heading">
-            <h2>G-code</h2>
-            <button id="copyBtn" type="button" disabled>Copy</button>
-          </div>
-          <textarea id="gcodeOutput" spellcheck="false" aria-label="Generated G-code"></textarea>
-        </section>
-
-        <section class="panel log-panel" aria-label="Connection log">
-          <div class="panel-heading">
-            <h2>Log</h2>
-            <button id="clearLogBtn" type="button">Clear</button>
-          </div>
-          <pre id="logOutput"></pre>
-        </section>
+        </div>
+        <details class="gcode-view">
+          <summary>Xem G-code <span id="gcodeInfo" class="muted"></span></summary>
+          <textarea id="gcodeText" readonly spellcheck="false"></textarea>
+        </details>
+        <div class="log mono" id="log"></div>
       </section>
     </main>
+  </div>
 
-    <script type="module" src="./app.js"></script>
-  </body>
+  <script src="js/core.js"></script>
+  <script src="js/app.js"></script>
+</body>
 </html>
