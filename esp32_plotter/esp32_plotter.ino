@@ -94,6 +94,7 @@ input[type=file]{font-size:11px;color:#555;width:100%;margin-bottom:6px}
 .ver{font-size:10px;color:#333;text-align:center;margin-top:4px}
 </style></head><body>
 <h1>&#9998; MÁY VẼ <span class="chip esp">ESP32</span><span class="chip pico">PICO</span></h1>
+<div id="stw" style="display:none;background:#b00020;color:#fff;font-weight:bold;text-align:center;padding:10px;border-radius:8px;margin-bottom:10px;font-size:14px"></div>
 <div class="ver" id="ver">--</div>
 <div class="card"><h2>Vị trí thực (từ Pico)</h2><div class="coords">
 <div class="coord"><div class="v" id="vx">0.00</div><div class="l">X mm</div></div>
@@ -101,7 +102,7 @@ input[type=file]{font-size:11px;color:#555;width:100%;margin-bottom:6px}
 <div style="text-align:center"><span id="stbadge" class="idle">Idle</span></div></div>
 <div class="card"><h2>Jog thủ công</h2><div class="opts">
 <label>Bước</label><select id="step"><option value="0.1">0.1 mm</option><option value="1" selected>1 mm</option><option value="10">10 mm</option><option value="50">50 mm</option></select>
-<label>Tốc độ</label><select id="spd"><option value="1000">1000/min</option><option value="3000" selected>3000/min</option><option value="6000">6000/min</option></select></div>
+<label>Tốc độ</label><select id="spd"><option value="1000">1000/min</option><option value="3000" selected>3000/min</option></select></div>
 <div class="jog-wrap">
 <div class="jog-row"><div style="width:54px"></div><button class="jb" onmousedown="jS(0,1)" onmouseup="jE()" onmouseleave="jE()" ontouchstart="jS(0,1)" ontouchend="jE()">&uarr;</button></div>
 <div class="jog-row"><button class="jb" onmousedown="jS(-1,0)" onmouseup="jE()" onmouseleave="jE()" ontouchstart="jS(-1,0)" ontouchend="jE()">&larr;</button><button class="jb" style="font-size:12px;color:#2a2a2a;cursor:default">&bull;</button><button class="jb" onmousedown="jS(1,0)" onmouseup="jE()" onmouseleave="jE()" ontouchstart="jS(1,0)" ontouchend="jE()">&rarr;</button></div>
@@ -109,20 +110,20 @@ input[type=file]{font-size:11px;color:#555;width:100%;margin-bottom:6px}
 <div class="br"><button class="btn b" onclick="cmd('G28')">&#8962; Home</button><button class="btn gr" onclick="cmd('G92 X0 Y0')">Set Zero</button><button class="btn gr" onclick="cmd('M18')">Tắt motor</button><button class="btn r" onclick="doStop()">&#9632; STOP</button></div></div>
 <div class="card"><h2>Upload file G-code</h2><input type="file" id="gf" accept=".gcode,.nc,.txt"><div class="pb-wrap"><div class="pb" id="pb"></div></div>
 <div class="br"><button class="btn g" onclick="uploadFile()">&#9654; Upload &amp; Chạy</button><button class="btn gr" onclick="clearFile()">&#128465; Xóa</button><button class="btn r" onclick="doStop()">&#9632; STOP</button></div></div>
-<div class="card"><h2>G-code trực tiếp</h2><textarea id="gc" placeholder="G1 X100 Y100 F6000&#10;G28"></textarea><div class="br"><button class="btn g" onclick="runGcode()">&#9654; Chạy</button><button class="btn gr" onclick="document.getElementById('gc').value=''">Xóa</button></div></div>
+<div class="card"><h2>G-code trực tiếp</h2><textarea id="gc" placeholder="G1 X100 Y100 F3000&#10;G28"></textarea><div class="br"><button class="btn g" onclick="runGcode()">&#9654; Chạy</button><button class="btn gr" onclick="document.getElementById('gc').value=''">Xóa</button></div></div>
 <div class="card"><h2>Log</h2><div id="log"></div></div>
 <script>
 let ws,jt=null;
 function initWS(){ws=new WebSocket('ws://'+location.hostname+'/ws');ws.onopen=()=>lg('WS kết nối','ok');ws.onclose=()=>{lg('Mất kết nối...','er');setTimeout(initWS,2500)};ws.onmessage=e=>{try{const d=JSON.parse(e.data);if(d.x!==undefined)document.getElementById('vx').textContent=parseFloat(d.x).toFixed(2);if(d.y!==undefined)document.getElementById('vy').textContent=parseFloat(d.y).toFixed(2);if(d.ver)document.getElementById('ver').textContent='Firmware '+d.ver;if(d.status){const b=document.getElementById('stbadge');b.textContent=d.status;b.className=d.ready?'idle':(d.status.includes('Error')||d.status.includes('Timeout')||d.status.includes('Stop')?'err':'run');}}catch(ex){}};}initWS();
 function lg(m,c=''){const el=document.getElementById('log');const p=document.createElement('p');if(c)p.className=c;p.textContent=new Date().toLocaleTimeString('vi')+' '+m;el.appendChild(p);el.scrollTop=el.scrollHeight;while(el.children.length>120)el.removeChild(el.firstChild);}
-function post(url,body,cb){fetch(url,{method:'POST',body}).then(r=>r.text().then(t=>{if(!r.ok){lg('Lỗi '+r.status+': '+t,'er');document.getElementById('pb').style.width='0%';return;}if(cb)cb(t);})).catch(e=>lg('POST '+url+' lỗi','er'));}
-function cmd(g){if(!g.trim())return;lg('> '+g,'in');post('/cmd',g);}
-function doStop(){fetch('/stop',{method:'POST'});lg('STOP','er');}
+function post(url,body,cb,q409){fetch(url,{method:'POST',body}).then(r=>r.text().then(t=>{if(r.status==409){document.getElementById('pb').style.width='0%';if(!q409)lg('Máy đang bận (409): lệnh bị bỏ','er');return;}if(!r.ok){lg('Lỗi '+r.status+': '+t,'er');document.getElementById('pb').style.width='0%';return;}if(cb)cb(t);})).catch(e=>lg('POST '+url+' lỗi','er'));}
+function cmd(g,q){if(!g.trim())return;lg('> '+g,'in');post('/cmd',g,null,q);}
+let stT=null;function doStop(n){n=n||0;if(!n)lg('STOP','er');const c=new AbortController(),t=setTimeout(()=>c.abort(),2000);fetch('/stop',{method:'POST',signal:c.signal}).then(r=>{clearTimeout(t);if(!r.ok)throw 0;clearTimeout(stT);stT=null;document.getElementById('stw').style.display='none';lg(n?'Đã dừng (sau '+n+' lần gửi lại)':'Đã dừng','ok');}).catch(()=>{clearTimeout(t);const w=document.getElementById('stw');w.style.display='block';w.textContent='⚠ CHƯA DỪNG ĐƯỢC — đang tự gửi lại STOP (lần '+(n+1)+')';lg('STOP thất bại — gửi lại sau 1 s','er');clearTimeout(stT);stT=setTimeout(()=>doStop(n+1),1000);});}
 function clearFile(){post('/clear','',t=>lg(t,'ok'));}
-function runGcode(){const g=document.getElementById('gc').value.trim();if(!g)return;lg('Gửi '+g.split('\n').length+' dòng','in');post('/gcode',g,()=>lg('Đang chạy','ok'));}
+function runGcode(){const g=document.getElementById('gc').value.trim();if(!g)return;const n=new TextEncoder().encode(g).length;if(n>191){lg('Quá dài ('+n+' byte, tối đa 191) — chương trình dài hãy dùng Upload file','er');return;}lg('> '+g.split('\n').length+' dòng qua /cmd','in');post('/cmd',g,()=>lg('Đã gửi','ok'));}
 function uploadFile(){const f=document.getElementById('gf').files[0];if(!f){alert('Chọn file!');return;}const pb=document.getElementById('pb');pb.style.width='10%';lg('Upload: '+f.name+' ('+(f.size/1024).toFixed(1)+' KB)','in');const r=new FileReader();r.onload=e=>{pb.style.width='50%';post('/gcode',e.target.result,()=>{pb.style.width='100%';lg('Đang chạy: '+f.name,'ok');setTimeout(()=>pb.style.width='0%',2000);});};r.readAsText(f);}
 let jogInterval=null;function jS(dx,dy){if(jogInterval)return;doJ(dx,dy);jogInterval=setInterval(()=>doJ(dx,dy),350);}function jE(){clearInterval(jogInterval);jogInterval=null;}
-function doJ(dx,dy){const s=parseFloat(document.getElementById('step').value);const f=document.getElementById('spd').value;cmd('G91 G1 X'+(dx*s).toFixed(3)+' Y'+(dy*s).toFixed(3)+' F'+f+'\nG90');}
+function doJ(dx,dy){const s=parseFloat(document.getElementById('step').value);const f=document.getElementById('spd').value;cmd('G91 G1 X'+(dx*s).toFixed(3)+' Y'+(dy*s).toFixed(3)+' F'+f+'\nG90',true);}
 </script></body></html>)HTML";
 
 /* ================================================================
@@ -430,18 +431,28 @@ void setupServer() {
     }
   );
 
-  /* POST /cmd — chặn khi đang chạy HOẶC đang upload (tránh race) */
+  /* POST /cmd — chặn khi đang chạy HOẶC đang upload (tránh race).
+     Lệnh bị bỏ (máy bận / hàng đợi đầy) → 409 để web biết, thay vì 200.
+     Cờ "bị bỏ" lưu RIÊNG cho từng request trong req->_tempObject (malloc 1 byte)
+     → 2 client gửi cùng lúc không bị trả nhầm. ESPAsyncWebServer tự
+     free(_tempObject) trong ~AsyncWebServerRequest() → KHÔNG tự free ở đây. */
   server.on("/cmd", HTTP_POST,
-    [](AsyncWebServerRequest* req) { sendCors(req, 200, "ok"); },
+    [](AsyncWebServerRequest* req) {
+      if (req->_tempObject != nullptr) { sendCors(req, 409, "busy"); return; }
+      sendCors(req, 200, "ok");
+    },
     NULL,
     [](AsyncWebServerRequest* req, uint8_t* data, size_t len,
        size_t index, size_t total) {
-      if (gRunning || uploadInProgress) return;
-      CmdJob job;
-      int cpLen = min((int)len, 191);
-      memcpy(job.line, data, cpLen);
-      job.line[cpLen] = '\0';
-      xQueueSend(cmdQueue, &job, 0);
+      bool rejected = (gRunning || uploadInProgress);
+      if (!rejected) {
+        CmdJob job;
+        int cpLen = min((int)len, 191);
+        memcpy(job.line, data, cpLen);
+        job.line[cpLen] = '\0';
+        rejected = (xQueueSend(cmdQueue, &job, 0) != pdTRUE);
+      }
+      if (rejected && req->_tempObject == nullptr) req->_tempObject = malloc(1);
     }
   );
 
