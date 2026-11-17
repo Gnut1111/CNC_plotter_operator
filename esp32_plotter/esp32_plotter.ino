@@ -15,7 +15,7 @@
    CẤU HÌNH
    ================================================================ */
 
-const char* WIFI_SSID     = "TestFCM";
+const char* WIFI_SSID     = "MayVe_ESP32";
 const char* WIFI_PASSWORD = "12345678";  
 const int   WIFI_CHANNEL  = 6;            // 1, 6, hoặc 11 ít nhiễu nhất
 const int   WIFI_MAX_CONN = 2;            // tối đa số client
