@@ -21,7 +21,7 @@ test/                         script test + kết quả (ảnh test ở ../Anh_t
    - Home: `G28`. Máy về gốc logic (0,0) chứ không có công tắc hành trình.
    - Set Zero: `G92 X0 Y0`.
    - Nhấc/Hạ bút.
-   - Tắt motor: `M18`. Trục quay tự do, mất vị trí, phải Set Zero lại.
+   - Tắt motor: `M18`. Trục quay tự do để đẩy tay, mất vị trí. **Pico không tự bật lại motor khi nhận lệnh di chuyển**: phải gửi `M17` (ô lệnh trực tiếp) trước khi jog hay vẽ, rồi Set Zero lại.
    - STOP: kiểm tra phản hồi của ESP32. Nếu không gửi được (lỗi HTTP hoặc quá 2 s không trả lời), web hiện thanh đỏ **"CHƯA DỪNG ĐƯỢC"** và tự gửi lại mỗi 1 s cho tới khi ESP32 xác nhận.
    - **Mẫu hiệu chuẩn**: sinh G-code đo máy, không cần ảnh (xem bên dưới).
    - **Gửi file .gcode có sẵn**: mở file làm sẵn (Inkscape, CAM…). File được mô phỏng từng dòng theo parser Pico, có xem trước và ước lượng thời gian (kể cả cung `G2`/`G3` I/J và `G4`), rồi gửi **nguyên văn** nếu hợp lệ. Nếu có lỗi, web liệt kê số dòng và lý do (20 lỗi đầu). Các lỗi bị chặn:
@@ -39,6 +39,7 @@ test/                         script test + kết quả (ảnh test ở ../Anh_t
 
 1. **Bật nguồn** máy: driver động cơ, Pico, ESP32. Pico khởi động sẽ nhấc bút và coi vị trí hiện tại là (0,0).
 2. **Đưa bút về góc gốc bằng tay.** Đó là góc X nhỏ nhất, Y nhỏ nhất, tức góc dưới-trái trên khung xem trước. Máy không có công tắc hành trình, nên góc này do bạn đặt.
+   - Pico bật motor ngay khi khởi động nên trục bị khóa. Muốn đẩy tay: gửi `M18` (nút Tắt motor), đẩy xe trượt về góc gốc, rồi gửi **`M17`** để bật lại motor trước khi làm bước 5.
 3. **Bắt Wi-Fi** của ESP32 trên laptop (SSID trong `esp32_plotter.ino`).
 4. **Mở web**: mở `index.html` → bấm **Kết nối**. Ô trạng thái phải báo "Đã kết nối" và hiện "Idle".
 5. **Set Zero** (`G92 X0 Y0`): lấy vị trí bút hiện tại làm (0,0).

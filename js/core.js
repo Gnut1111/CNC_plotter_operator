@@ -56,8 +56,8 @@
     smoothIter: 2,
     dotsAsCircles: true,  // [bật/tắt] chấm đặc → vòng tròn nhỏ (tắt: bỏ chấm)
     // Vùng vẽ (mm) — gốc (0,0) là vị trí logic sau G28 / G92 X0 Y0
-    frameW: 400, frameH: 400,
-    areaX: 10, areaY: 10, areaW: 380, areaH: 380,
+    frameW: 350, frameH: 350,  // hành trình đo trên máy thật: jog 7 × 50 mm mỗi trục (Y còn dư ~30 mm)
+    areaX: 10, areaY: 10, areaW: 330, areaH: 330,  // vùng vẽ 10..340 mm, chừa 10 mm mỗi đầu
     margin: 5,
     sizeMode: "fit",      // "fit" | "width" | "height"
     sizeMm: 200,

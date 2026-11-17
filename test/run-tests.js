@@ -115,7 +115,8 @@ console.log("— File .gcode có sẵn");
     ["dòng Z đứng một mình", "Z5\n", /GÓC SERVO/],
     ["dòng > 96 ký tự", "G1 X20 Y20 (" + "x".repeat(100) + ")\n", /Pico chỉ giữ 96/],
     ["G0 ngoài vùng", "G0 X5 Y5\n", /ngoài vùng/],
-    ["G91 tương đối ra ngoài vùng", "G0 X380 Y20\nG91\nG0 X20 Y0\nG90\n", /ngoài vùng/],
+    // X330 nằm trong vùng 10..340; +20 theo G91 → X350 ra ngoài
+    ["G91 tương đối ra ngoài vùng", "G0 X330 Y20\nG91\nG0 X20 Y0\nG90\n", /Dòng 3: điểm G0 X350/],
     ["vượt ngưỡng SPIFFS", "G0 X20 Y20\n".repeat(20), /vượt ngưỡng/, { maxFileKB: 0.1 }],
   ];
   for (const [name, text, re, extra] of bad) {

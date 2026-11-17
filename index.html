@@ -64,8 +64,8 @@
         <div class="grid2">
           <label>Gốc X (mm)<input data-key="areaX" type="number" step="1" value="10" /></label>
           <label>Gốc Y (mm)<input data-key="areaY" type="number" step="1" value="10" /></label>
-          <label>Rộng (mm)<input data-key="areaW" type="number" min="1" step="1" value="380" /></label>
-          <label>Cao (mm)<input data-key="areaH" type="number" min="1" step="1" value="380" /></label>
+          <label>Rộng (mm)<input data-key="areaW" type="number" min="1" step="1" value="330" /></label>
+          <label>Cao (mm)<input data-key="areaH" type="number" min="1" step="1" value="330" /></label>
         </div>
         <label class="row">Lề <span class="unit-in"><input data-key="margin" type="number" min="0" step="1" value="5" /> mm</span></label>
         <label class="row">Kích thước bản vẽ
@@ -78,8 +78,8 @@
         <label class="row" id="sizeMmRow">Kích thước <span class="unit-in"><input data-key="sizeMm" type="number" min="1" step="1" value="200" /> mm</span></label>
         <label class="check"><input data-key="cropToContent" type="checkbox" checked /> Bỏ nền trắng thừa quanh hình</label>
         <div class="grid2">
-          <label>Khung máy rộng<input data-key="frameW" type="number" min="1" step="1" value="400" /></label>
-          <label>Khung máy cao<input data-key="frameH" type="number" min="1" step="1" value="400" /></label>
+          <label>Khung máy rộng<input data-key="frameW" type="number" min="1" step="1" value="350" /></label>
+          <label>Khung máy cao<input data-key="frameH" type="number" min="1" step="1" value="350" /></label>
         </div>
       </details>
 
@@ -163,7 +163,7 @@
               <button id="btnSetZero" class="btn small" title="G92 X0 Y0: lấy vị trí bút hiện tại làm gốc (0,0)">Set Zero</button>
               <button id="btnPenUp" class="btn small">Nhấc bút</button>
               <button id="btnPenDown" class="btn small">Hạ bút</button>
-              <button id="btnMotorsOff" class="btn small" title="M18: tắt motor — trục quay tự do, MẤT vị trí. Sau đó phải đưa bút về gốc và Set Zero lại.">Tắt motor</button>
+              <button id="btnMotorsOff" class="btn small" title="M18: tắt motor — trục quay tự do, MẤT vị trí. Muốn chạy lại: gửi M17 (bật motor) rồi Set Zero.">Tắt motor</button>
             </div>
           </div>
         </div>

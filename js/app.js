@@ -10,7 +10,7 @@
   "use strict";
   const C = window.PlotCore;
   const $ = (id) => document.getElementById(id);
-  const STORE_KEY = "imgToGcode.settings.v2"; // v2: thông số đồng bộ firmware
+  const STORE_KEY = "imgToGcode.settings.v3"; // v3: khung 350×350, vùng vẽ 10..340 (bỏ cấu hình 400/380 đã lưu)
   const pipe = C.createPipeline();
 
   let result = null;        // kết quả pipeline gần nhất
@@ -653,7 +653,8 @@
   $("btnPenDown").addEventListener("click", () => sendCmd(C.PEN_DOWN));
   $("btnMotorsOff").addEventListener("click", async () => {
     const r = await sendCmd("M18", "Tắt motor (M18)");
-    if (r.ok) log("Motor đã thả — vị trí không còn tin được. Đưa bút về gốc rồi bấm Set Zero trước khi vẽ.", "warn");
+    if (r.ok) log("Motor đã thả — vị trí không còn tin được. Đẩy bút về gốc, gửi M17 (ô lệnh trực tiếp) để bật lại motor, rồi bấm Set Zero. " +
+      "Pico KHÔNG tự bật motor khi jog/vẽ.", "warn");
   });
 
   /* ---------------- Lệnh trực tiếp (/cmd) ---------------- */
