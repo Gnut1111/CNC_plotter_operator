@@ -85,6 +85,44 @@ async function main() {
     const sent = L.filter((r) => r.path === "/gcode").pop();
     check("B1 gửi NGUYÊN VĂN file lên /gcode", sent && sent.bytes === fs.statSync(okFile).size, sent && `${sent.bytes} B`);
 
+    // B5: vết bút thật (WebSocket) không được đè lên bản xem trước của ảnh khác
+    const penPixels = () => js(`(()=>{const c=document.getElementById('penCanvas');const d=c.getContext('2d')
+      .getImageData(0,0,c.width,c.height).data;let n=0;for(let i=3;i<d.length;i+=4)if(d[i]>0)n++;return n;})()`);
+    const wsMsg = (o) => fetch(`${ESP}/_ws?msg=${encodeURIComponent(JSON.stringify(o))}`);
+    await js("document.getElementById('btnConnect').click()");
+    check("B5 kết nối WebSocket /ws", await waitFor("document.getElementById('connPill').textContent==='Đã kết nối'"));
+    // Máy "vẽ" khung chữ nhật của file vừa gửi
+    const path5 = [[60, 60], [160, 60], [260, 60], [260, 130], [260, 200], [160, 200], [60, 200], [60, 130], [60, 60]];
+    for (const [i, [x, y]] of path5.entries()) {
+      await wsMsg({ status: `Running ${Math.round(i / path5.length * 100)}%`, x, y, ready: false });
+      await sleep(60);
+    }
+    await wsMsg({ status: "Idle", x: 0, y: 0, ready: true });
+    await sleep(300);
+    const withTrail = await penPixels();
+    check("B5 đang xem đúng file đã gửi → hiện vết bút", withTrail > 1000, `${withTrail} px`);
+    await shot("e2e_B5_vet_but_file_da_gui.png");
+    // Mở ảnh MỚI → vết cũ phải ẩn (chỉ còn chấm vị trí bút)
+    await js("document.body.dataset.ready=''");
+    await setFile("#fileInput", path.join(__dirname, "..", "..", "Anh_test", "4_hoat_hinh_meo.png"));
+    await waitFor("document.body.dataset.ready==='1' && PlotApp.summary() && !PlotApp.summary().ext", 8000);
+    const afterNew = await penPixels();
+    check("B5 mở ảnh mới → vết bút cũ KHÔNG đè lên (chỉ còn chấm vị trí)", afterNew < 400, `${afterNew} px`);
+    await shot("e2e_B5_anh_moi_khong_chong.png");
+    // Mở lại đúng file đã gửi → vết hiện lại (xóa giá trị ô chọn như nút "Gửi file .gcode có sẵn" làm,
+    // nếu không trình duyệt không phát sự kiện change khi chọn lại cùng file)
+    await js("document.body.dataset.ready=''; document.getElementById('extFileInput').value=''");
+    await setFile("#extFileInput", okFile);
+    await waitFor("document.body.dataset.ready==='1'");
+    check("B5 mở lại file đã gửi → vết bút hiện lại", (await penPixels()) > 1000);
+    // Job mới bắt đầu (vd. gửi từ web nhúng) → bỏ vết job trước
+    await wsMsg({ status: "Running", x: 0, y: 0, ready: false });
+    await wsMsg({ status: "Running 5%", x: 1, y: 1, ready: false });
+    await sleep(300);
+    check("B5 job mới bắt đầu → xóa vết job trước", (await penPixels()) < 400);
+    await wsMsg({ status: "Idle", x: 0, y: 0, ready: true });
+    await js("document.getElementById('btnConnect').click()"); // ngắt WS
+
     // B1: file lỗi → liệt kê số dòng + lý do, chặn gửi
     await js("document.body.dataset.ready=''");
     await setFile("#extFileInput", path.join(__dirname, "gcode_samples", "ngoai_loi.gcode"));

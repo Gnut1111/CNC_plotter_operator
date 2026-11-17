@@ -19,6 +19,7 @@
   let extFile = null;       // { text, name } khi mở file .gcode có sẵn
   let ws = null, wsWanted = false, wsTimer = null;
   let penPos = null, penTrail = [], machineRunning = false;
+  let sentText = null;      // G-code đã gửi lên máy — vết bút chỉ hiện khi xem trước đúng file này
 
   /* ---------------- Thông số ---------------- */
   const inputs = Array.from(document.querySelectorAll("[data-key]"));
@@ -398,7 +399,10 @@
     const o = result ? result.opt : Object.assign({}, C.DEFAULTS, readOpt());
     const T = previewTransform(cv, o);
     const pen = css("--pen");
-    if (penTrail.length > 1) {
+    // Vết bút thật thuộc về job đã gửi: mở ảnh/file khác hoặc đổi thông số → ẩn vết cũ,
+    // tránh vẽ chồng 2 hình. Quay lại đúng file đã gửi thì vết hiện lại.
+    const trailMatches = !!(result && sentText !== null && result.gcode.text === sentText);
+    if (trailMatches && penTrail.length > 1) {
       ctx.strokeStyle = pen; ctx.globalAlpha = 0.55; ctx.lineWidth = 2.2 * dpr;
       ctx.beginPath();
       penTrail.forEach(([x, y], i) => (i ? ctx.lineTo(T.X(x), T.Y(y)) : ctx.moveTo(T.X(x), T.Y(y))));
@@ -575,7 +579,10 @@
       try { d = JSON.parse(ev.data); } catch (e) { return; }
       if (d.status !== undefined) {
         const s = String(d.status);
+        const wasRunning = machineRunning;
         machineRunning = /^Running/i.test(s);
+        // Job mới bắt đầu (kể cả gửi từ web nhúng) → bỏ vết của job trước
+        if (machineRunning && !wasRunning) penTrail = [];
         const cls = /error|timeout|stop/i.test(s) ? "err" : machineRunning ? "busy" : "ok";
         setPill($("machineStatus"), s, cls);
       }
@@ -614,6 +621,7 @@
     const btn = $("btnSend");
     btn.disabled = true;
     penTrail = [];
+    sentText = g.text;
     log(`Gửi ${g.stats.lines} dòng (${(g.stats.bytes / 1000).toFixed(1)} KB) → http://${host()}/gcode`);
     let lastPct = -1;
     const r = await post("/gcode", g.text, (f) => {

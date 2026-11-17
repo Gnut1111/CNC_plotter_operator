@@ -57,4 +57,37 @@ const server = http.createServer((req, res) => {
     send(404, "not found");
   });
 });
+/* ---- WebSocket /ws tối giản (chỉ server → client, frame text) — giống broadcastStatus() ---- */
+const crypto = require("crypto");
+const wsClients = new Set();
+function wsSend(sock, text) {
+  const p = Buffer.from(text);
+  const hdr = p.length < 126 ? Buffer.from([0x81, p.length])
+    : Buffer.from([0x81, 126, p.length >> 8, p.length & 255]);
+  sock.write(Buffer.concat([hdr, p]));
+}
+server.on("upgrade", (req, sock) => {
+  if (new URL(req.url, "http://x").pathname !== "/ws") return sock.destroy();
+  const accept = crypto.createHash("sha1")
+    .update(req.headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
+  sock.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+    `Sec-WebSocket-Accept: ${accept}\r\n\r\n`);
+  wsClients.add(sock);
+  wsSend(sock, JSON.stringify({ status: "Idle", x: 0, y: 0, ready: true, ver: "mock" }));
+  sock.on("data", () => {});
+  sock.on("close", () => wsClients.delete(sock));
+  sock.on("error", () => wsClients.delete(sock));
+});
+// GET /_ws?msg=<json>  → phát cho mọi client (vd. {"status":"Running 40%","x":100,"y":80,"ready":false})
+const _origEmit = server.emit.bind(server);
+server.emit = function (ev, req, res) {
+  if (ev === "request" && req.url.startsWith("/_ws?")) {
+    const msg = new URL(req.url, "http://x").searchParams.get("msg") || "";
+    for (const s of wsClients) wsSend(s, msg);
+    res.writeHead(200, { "Content-Type": "application/json" });
+    return res.end(JSON.stringify({ sent: wsClients.size }));
+  }
+  return _origEmit(ev, req, res);
+};
+
 server.listen(PORT, "127.0.0.1", () => console.log(`mock ESP32 tại http://127.0.0.1:${PORT}/  (UI từ ${INO})`));
