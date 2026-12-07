@@ -162,16 +162,13 @@ const loginForm = $("#loginForm");
 const loginError = $("#loginError");
 const authSubmit = loginForm.querySelector("button[type=submit]");
 const authModeButton = $("#authModeBtn");
-const googleButton = $("#googleAuthBtn");
 let registration = false;
 let authBusy = true;
-let googleAvailable = false;
 
 function updateAuthControls(busy) {
   authBusy = busy;
   authSubmit.disabled = busy;
   authModeButton.disabled = busy;
-  googleButton.disabled = busy || !googleAvailable;
 }
 
 function setAuthMode(signUp, focus = false) {
@@ -221,19 +218,6 @@ loginForm.addEventListener("submit", async (e) => {
   } catch (err) {
     loginError.textContent = err.message;
   } finally {
-    updateAuthControls(false);
-  }
-});
-
-googleButton.addEventListener("click", async () => {
-  if (authBusy || !googleAvailable) return;
-  loginError.textContent = "";
-  updateAuthControls(true);
-  try {
-    const { url } = await api("/auth/google/start", { method: "POST" });
-    location.assign(url);
-  } catch (err) {
-    loginError.textContent = err.message;
     updateAuthControls(false);
   }
 });
@@ -1925,43 +1909,11 @@ $$("input[type=range]").forEach((r) => {
 });
 async function restoreSession() {
   updateAuthControls(true);
-  const options = api("/auth/options")
-    .then(({ google }) => { googleAvailable = google; })
-    .catch(() => { googleAvailable = false; })
-    .finally(() => {
-      const note = $("#googleAuthNote");
-      note.hidden = googleAvailable;
-      if (!googleAvailable) note.textContent = "Google chưa được cấu hình cho địa chỉ này.";
-      googleButton.disabled = authBusy || !googleAvailable;
-    });
-  const url = new URL(location.href);
-  const google = url.searchParams.get("google");
-  if (google !== null) {
-    url.searchParams.delete("google");
-    history.replaceState(null, "", url);
-  }
-  const messages = {
-    cancelled: "Đã hủy đăng nhập Google.",
-    expired: "Lượt đăng nhập Google đã hết hạn. Vui lòng thử lại.",
-    failed: "Chưa xác thực được tài khoản Google. Vui lòng thử lại.",
-  };
-  let message = Object.hasOwn(messages, google) ? messages[google] : "";
   try {
-    if (google === "finish") {
-      try {
-        openSession(await requestSession("/auth/google/finish", { method: "POST" }));
-        sessionChannel.postMessage("login");
-        return;
-      } catch (err) {
-        message = err.message;
-      }
-    }
     openSession(await api("/auth/me"));
-    if (message) toast(message, "warn");
   } catch (err) {
-    clearSession(message || (err.status === 401 ? "" : err.message));
+    clearSession(err.status === 401 ? "" : err.message);
   } finally {
-    await options;
     updateAuthControls(false);
   }
 }

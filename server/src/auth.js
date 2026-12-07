@@ -4,7 +4,6 @@ const config = require("./config");
 const { db, validPassword } = require("./db");
 const sessions = require("./sessions");
 const { addPasswordUser } = require("./accounts");
-const googleAuth = require("./google-auth");
 
 function requireAuth(req, res, next) {
   const session = sessions.getSession(sessions.requestSessionId(req));
@@ -60,8 +59,6 @@ function finishSession(req, res, user, status = 200) {
   res.status(status).json({ context, user: { id: user.id, username: user.username, role: user.role } });
 }
 
-router.get("/options", (req, res) => res.json({ google: Boolean(googleAuth.available(req)) }));
-
 router.post("/login", allowLogin, (req, res) => {
   const { username, password } = req.body || {};
   if (typeof username !== "string" || username.length > 32 || !validPassword(password, 1)) {
@@ -82,8 +79,6 @@ router.post("/register", allowLogin, (req, res) => {
   if (user.error) return res.status(user.status).json({ error: user.error });
   finishSession(req, res, user, 201);
 });
-
-googleAuth.mountGoogle(router, allowLogin, finishSession);
 
 router.get("/me", (req, res) => {
   const session = sessions.getSession(sessions.requestSessionId(req));
