@@ -14,6 +14,7 @@
   },
 
   "workArea": { "width": 350, "height": 350 },
+  "arcToleranceMm": 0.05,
   "workAreaNote": "Hành trình đo trên máy thật: jog 7 × 50 mm mỗi trục (Y còn dư ~30 mm). Không có công tắc hành trình: gốc (0,0) là vị trí bút lúc bật nguồn. Vùng vẽ là GIỚI HẠN CỦA MÁY, không phải khổ giấy.",
   "defaultDrawingMm": 150,
   "defaultDrawingNote": "Cạnh bản vẽ mặc định (mm, giữ tỉ lệ ảnh). Nhỏ hơn A4 (210 × 297) để bản thử vừa giấy và vẽ nhanh; người dùng vẫn chọn tới hết workArea.",
@@ -72,7 +73,8 @@
       "Z_MAP_MODE": "servo.zMapMode",
       "Z_LINEAR_MIN": "servo.zLinearMin",
       "Z_LINEAR_MAX": "servo.zLinearMax",
-      "MAX_LINE_LEN": "maxLineBytes"
+      "MAX_LINE_LEN": "maxLineBytes",
+      "ARC_TOLERANCE": "arcToleranceMm"
     },
     "firmwareMqtt": {
       "WORK_AREA_X_MM": "workArea.width",

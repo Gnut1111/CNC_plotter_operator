@@ -147,6 +147,129 @@
     return out === words ? line : out.join(" ");
   }
 
+  /* ================================================================
+     scanJob — jl_scanJob() của firmware/esp32s3_mqtt/job_logic.h, từng bước một (float32 như C).
+     Firmware MQTT chạy khô cả file TRƯỚC FILE_OK và từ chối:
+       1 G91_NOT_ALLOWED · 2 OUT_OF_BOUNDS · 3 BAD_NUMBER
+     tools/check-job-logic.js so hàm này với bản C (g++) trên cùng các ca.
+     area: { width, height } (mm) = WORK_AREA_*; startX/startY: vị trí hiện tại theo BƯỚC.
+     ================================================================ */
+  const SCAN = { OK: 0, G91: 1, OOB: 2, BAD_NUMBER: 3 };
+  const SCAN_CODES = ["", "G91_NOT_ALLOWED", "OUT_OF_BOUNDS", "BAD_NUMBER"];
+  const PLAIN_NUMBER = /^[+-]?(\d+\.?\d*|\.\d+)$/;
+  const EXEC_WORDS = new Set(["PENUP", "PENDOWN", "STATUS", "STOP", "HOLD", "RELEASE"]);
+  const isTrim = (ch) => ch === " " || ch === "\t" || ch === "\n" || ch === "\r" || ch === "\f" || ch === "\v";
+  function arduinoTrim(s) {   // String::trim(): isspace() hai đầu
+    let a = 0, b = s.length;
+    while (a < b && isTrim(s[a])) a++;
+    while (b > a && isTrim(s[b - 1])) b--;
+    return s.slice(a, b);
+  }
+  function stripFirstParen(s) {   // processGCode: bỏ cặp "(...)" ĐẦU TIÊN
+    const p1 = s.indexOf("("), p2 = s.indexOf(")");
+    return p1 >= 0 && p2 > p1 ? s.slice(0, p1) + s.slice(p2 + 1) : s;
+  }
+  const splitWords = (s) => s.split(/[ \t]+/).filter(Boolean);
+  /** jl_wordNumberOk: từ tham số (X Y Z I J F S P) phải là số thập phân thường và hữu hạn khi ép float */
+  function wordNumberOk(w) {
+    if (!"XYZIJFSP".includes(w[0])) return true;
+    const v = w.slice(1);
+    return PLAIN_NUMBER.test(v) && Number.isFinite(Math.fround(parseFloat(v)));
+  }
+  function lineNumbersOk(line) {
+    const W = arduinoTrim(stripFirstParen(line.slice(0, 255).toUpperCase()));
+    if (EXEC_WORDS.has(W)) return true;
+    return splitWords(W).every(wordNumberOk);
+  }
+
+  function scanJob(text, FW, area, startX = 0, startY = 0) {
+    if (!(FW.arcTolerance > 0)) throw new Error("scanJob cần FW.arcTolerance (ARC_TOLERANCE của firmware, machine-profile.json arcToleranceMm)");
+    if (!(area && area.width > 0 && area.height > 0)) throw new Error("scanJob cần area { width, height } (WORK_AREA_* của firmware)");
+    const f = Math.fround;
+    const r = { err: SCAN.OK, code: "", lineNo: 0, x: 0, y: 0 };
+    const st = newJobState();
+    const spmX = f(FW.stepsPerMmX), spmY = f(FW.stepsPerMmY);
+    const maxX = Math.trunc(f(f(area.width) * spmX)), maxY = Math.trunc(f(f(area.height) * spmY));
+    const PI_F = f(3.14159265358979323846);
+    let mm = true, px = startX, py = startY, ox = 0, oy = 0, lineNo = 0;
+    const fail = (err) => { r.err = err; r.code = SCAN_CODES[err]; r.lineNo = lineNo; return r; };
+    const oob = (sx, sy) => {
+      const X = sx + ox, Y = sy + oy;
+      if (X >= 0 && Y >= 0 && X <= maxX && Y <= maxY) return false;
+      r.x = f(X) / spmX; r.y = f(Y) / spmY;
+      return true;
+    };
+    const parm = (L, k) => (fwHas(L, k) ? f(fwParm(L, k)) : NaN);
+    for (const raw of text.split("\n")) {
+      // jl_nextLine: chép tối đa 255 byte, trim, bỏ dòng trống / ";" / "(", cắt ";", trim
+      let line = arduinoTrim(raw.slice(0, 255));
+      if (!line || line[0] === ";" || line[0] === "(") continue;
+      const sc = line.indexOf(";");
+      if (sc >= 0) line = line.slice(0, sc);
+      line = arduinoTrim(line);
+      if (!line) continue;
+      lineNo++;
+      if (!lineNumbersOk(line)) return fail(SCAN.BAD_NUMBER);
+      let q = normalizeJobLine(line, FW, null, st);
+      if (q === "PENUP" || q === "PENDOWN") continue;
+      if (!lineNumbersOk(q)) return fail(SCAN.BAD_NUMBER);
+      q = q.slice(0, FW.maxLineLen);                                   // queueLine
+      let tmp = arduinoTrim(q).toUpperCase();
+      const sc2 = tmp.indexOf(";");
+      if (sc2 >= 0) tmp = tmp.slice(0, sc2);
+      const words = [];
+      for (const w of splitWords(arduinoTrim(stripFirstParen(tmp)))) {
+        if (w === "G91") return fail(SCAN.G91);
+        if (w === "G21") mm = true;
+        if (w === "G20") mm = false;
+        if (!/^G(20|21|90|91|94)$/.test(w)) words.push(w);
+      }
+      const L = words.join(" ");
+      if (!L) continue;
+      const isRapid = L.startsWith("G00") || L.startsWith("G0 ") || L === "G0";
+      const fx = parm(L, "X"), fy = parm(L, "Y");
+      const fi = fwHas(L, "I") ? parm(L, "I") : 0, fj = fwHas(L, "J") ? parm(L, "J") : 0;
+      if ((fwHas(L, "X") && !Number.isFinite(fx)) || (fwHas(L, "Y") && !Number.isFinite(fy))
+          || !Number.isFinite(fi) || !Number.isFinite(fj)) return fail(SCAN.BAD_NUMBER);
+      const uf = mm ? 1 : f(25.4);
+      const curX = f(f(px) / spmX), curY = f(f(py) / spmY);
+      const tx = Number.isNaN(fx) ? curX : f(fx * uf);
+      const ty = Number.isNaN(fy) ? curY : f(fy * uf);
+      const g2 = L.startsWith("G02") || L.startsWith("G2 ") || L.startsWith("G2\t");
+      const g3 = L.startsWith("G03") || L.startsWith("G3 ") || L.startsWith("G3\t");
+      const g1 = L.startsWith("G01") || L.startsWith("G1 ") || L.startsWith("G1\t") || L === "G1";
+      if (g2 || g3) {
+        const cx = f(curX + fi), cy = f(curY + fj), rr = f(Math.sqrt(f(f(fi * fi) + f(fj * fj))));
+        if (rr <= 0) continue;
+        const a0 = f(Math.atan2(f(curY - cy), f(curX - cx))), a1 = f(Math.atan2(f(ty - cy), f(tx - cx)));
+        let delta = f(a1 - a0);
+        if (Math.abs(delta) < f(0.0001)) delta = g2 ? f(-2 * PI_F) : f(2 * PI_F);
+        else { if (g2 && delta > 0) delta = f(delta - f(2 * PI_F)); if (g3 && delta < 0) delta = f(delta + f(2 * PI_F)); }
+        const tol = Math.min(f(FW.arcTolerance), f(rr * 0.5));
+        const dAng = f(2 * f(Math.acos(f(1 - f(tol / rr)))));
+        const nSeg = Math.min(512, Math.max(4, Math.ceil(f(Math.abs(delta) / dAng))));
+        for (let s = 1; s <= nSeg; s++) {
+          const a = f(a0 + f(delta * f(s / nSeg)));
+          const sx = Math.trunc(f(f(cx + f(rr * f(Math.cos(a)))) * spmX));
+          const sy = Math.trunc(f(f(cy + f(rr * f(Math.sin(a)))) * spmY));
+          if (oob(sx, sy)) return fail(SCAN.OOB);
+          px = sx; py = sy;
+        }
+      } else if (g1 || isRapid) {
+        const sx = Math.trunc(f(tx * spmX)), sy = Math.trunc(f(ty * spmY));
+        if (oob(sx, sy)) return fail(SCAN.OOB);
+        px = sx; py = sy;
+      } else if (L.startsWith("G28")) {
+        if (oob(0, 0)) return fail(SCAN.OOB);
+        px = 0; py = 0;
+      } else if (L.startsWith("G92")) {
+        if (!Number.isNaN(fx)) { const nx = Math.trunc(f(f(fx * uf) * spmX)); ox += px - nx; px = nx; }
+        if (!Number.isNaN(fy)) { const ny = Math.trunc(f(f(fy * uf) * spmY)); oy += py - ny; py = ny; }
+      }
+    }
+    return r;
+  }
+
   function create(FW) {
     /** Thời gian 1 lần đổi trạng thái bút: (|DOWN−UP| − 1)·slew + settle. */
     const PEN_MOVE_MS = (Math.abs(FW.zAngleDown - FW.zAngleUp) - 1) * FW.zSlewMsPerDeg + FW.zSettleMs;
@@ -275,7 +398,7 @@
     };
   }
 
-  const FirmwareModel = { create, fwParm, fwHas, toFloatArduino, arduinoConstrain, normalizeJobLine, newJobState, zValueToAngle };
+  const FirmwareModel = { create, fwParm, fwHas, toFloatArduino, arduinoConstrain, normalizeJobLine, newJobState, zValueToAngle, scanJob, SCAN };
   if (typeof module !== "undefined" && module.exports) module.exports = FirmwareModel;
   else root.FirmwareModel = FirmwareModel;
 })(typeof self !== "undefined" ? self : this);
