@@ -146,6 +146,15 @@ db.prepare(`UPDATE machines SET work_width = max(1, min(work_width, ?)), work_he
   WHERE work_width NOT BETWEEN 1 AND ? OR work_height NOT BETWEEN 1 AND ?`)
   .run(config.workArea.width, config.workArea.height, config.workArea.width, config.workArea.height);
 
+// Migration 1 (một lần, đánh dấu bằng PRAGMA user_version): máy còn giữ vùng mặc định cũ
+// 120 × 80 mm của cấu hình HTrang được nâng lên vùng đo thật trong machine-profile.json.
+// Máy có vùng khác (quản trị viên tự đặt) giữ nguyên. Sau migration, đặt lại 120 × 80 vẫn được giữ.
+if (db.prepare("PRAGMA user_version").get().user_version < 1) {
+  db.prepare("UPDATE machines SET work_width = ?, work_height = ? WHERE work_width = 120 AND work_height = 80")
+    .run(config.workArea.width, config.workArea.height);
+  db.exec("PRAGMA user_version = 1");
+}
+
 function newToken() {
   return crypto.randomBytes(16).toString("hex");
 }

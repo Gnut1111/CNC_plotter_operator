@@ -6,10 +6,13 @@ const sharp = require("sharp");
 const { traceSkeleton } = require("./trace-paths");
 const { performance } = require("node:perf_hooks");
 const { profile: MACHINE, limitArea } = require("./machine-profile");
+const { estimateGcode } = require("./firmware-model");
 
 const DEFAULTS = {
-  widthMm: MACHINE.workArea.width, // kích thước bản vẽ mong muốn (giữ tỉ lệ ảnh)
-  heightMm: MACHINE.workArea.height,
+  // Kích thước bản vẽ mong muốn (giữ tỉ lệ ảnh). Mặc định nhỏ hơn vùng máy: vùng vẽ là giới hạn
+  // của máy, không phải khổ giấy (350 mm tràn tờ A4 210 × 297).
+  widthMm: MACHINE.defaultDrawingMm,
+  heightMm: MACHINE.defaultDrawingMm,
   detail: 10, // 1..10 — cao hơn = độ phân giải xử lý cao hơn, ít đơn giản hóa hơn
   threshold: "auto", // "auto" | "adaptive" | số 1..254
   invert: "auto", // "auto" | true | false
@@ -25,7 +28,7 @@ const DEFAULTS = {
   penLiftZ: MACHINE.penLiftMax,
   penLowerFeed: MACHINE.penLowerFeedMax,
   travelFeed: MACHINE.rapidFeed,
-  drawFeed: MACHINE.drawFeed,
+  drawFeed: MACHINE.drawFeedDefault,
   penUp: MACHINE.penUp,
   penDown: MACHINE.penDown,
 };
@@ -58,7 +61,7 @@ function normalizeParams(input = {}, workArea) {
   if (p.rasterPx !== null) p.rasterPx = Math.round(p.rasterPx);
   p.despeckle = !(input.despeckle === false || input.despeckle === "false");
   p.penWidthMm = num(input.penWidthMm, 0.1, 3, DEFAULTS.penWidthMm);
-  p.drawFeed = Math.round(num(input.drawFeed, MACHINE.minFeed, MACHINE.drawFeed, DEFAULTS.drawFeed));
+  p.drawFeed = Math.round(num(input.drawFeed, MACHINE.minFeed, MACHINE.drawFeedMax, DEFAULTS.drawFeed));
   p.controlledTravelFeed = num(input.controlledTravelFeed, MACHINE.minFeed, MACHINE.controlledTravelMax, null);
   if (p.controlledTravelFeed !== null) p.controlledTravelFeed = Math.round(p.controlledTravelFeed);
   p.travelFeed = p.controlledTravelFeed ?? MACHINE.rapidFeed;
@@ -543,7 +546,7 @@ function toMachinePaths(pxPaths, tf, p, workArea) {
     })
     .filter(({ points, connectsJunctions }) => connectsJunctions || length(points) >= 0.5)
     .map(({ points }) => points);
-  // Compare float-to-step truncation as in the Pico, keeping coordinates in mm.
+  // Compare float-to-step truncation as in the firmware, keeping coordinates in mm.
   const pulse = (mm, steps) => Math.trunc(Math.fround(Math.fround(mm) * steps));
   const clamp = (v, limit) => Math.min(Math.floor(limit * 1000) / 1000, Math.max(0, Math.round(v * 1000) / 1000));
   paths = paths.map((points) => {
@@ -694,9 +697,11 @@ function evaluate(paths, ref, tf, p, dInk, strict = false) {
   };
 }
 
+// Ước lượng nhanh theo NÉT, chỉ dùng để xếp hạng ứng viên trong autoTune.
+// Thời gian hiển thị cho bản vẽ lấy từ estimateGcode (mô hình firmware, đọc G-code thật).
 function estimate(paths, p) {
   let draw = 0, travel = 0, seconds = 0, cur = { x: 0, y: 0 };
-  // Approximate stop-and-go ramps using the legacy controller's 400 mm/s².
+  // Hình thang lý tưởng với gia tốc của firmware — gần đúng, đủ để so ứng viên.
   const timeFor = (distance, feed) => {
     const speed = feed / 60, accel = MACHINE.accelMmS2;
     return distance < speed * speed / accel
@@ -823,7 +828,7 @@ async function convert(buffer, input, workArea, { refParams, edits, includePaths
   const stats = {
     paths: paths.length,
     lines: gcode.split("\n").length - 1,
-    ...estimate(paths, used),
+    ...estimateGcode(gcode), // thời gian từ chính G-code, mô hình firmware dùng chung
     ...scoreOutput(gcode, ref, used, workArea),
     binarize: info,
     imageSize: [gray.width, gray.height],
@@ -989,7 +994,9 @@ async function autoTune(buffer, input, workArea, profile = "both", onVerified) {
     const finalMetrics = scoreOutput(gcode, verifyRef, params, workArea, highDistances);
     if (finalMetrics.score) {
       if (params === legacyLeader?.params) recallFloor = Math.max(0, finalMetrics.inkRecall - 6);
-      verified.push({ params, metrics: { ...metrics, ...finalMetrics } });
+      // Ứng viên đã có G-code thật: thời gian lấy từ mô hình firmware (giống convert()),
+      // estimate() theo nét chỉ dùng để lọc sơ bộ ở vòng trước.
+      verified.push({ params, metrics: { ...metrics, ...estimateGcode(gcode), ...finalMetrics } });
       verifiedCount++;
       if (verifiedCount === 1 || verifiedCount % 4 === 0) onVerified?.(reply(choices()));
     }

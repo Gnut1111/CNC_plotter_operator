@@ -489,16 +489,16 @@
                   <div class="form-row size-row">
                     <label class="input-field-recessed">
                       <span class="field-prefix">Rộng</span>
-                      <input type="number" name="widthMm" data-label="Chiều rộng" value="120" min="1" max="120" step="any" required />
+                      <input type="number" name="widthMm" data-label="Chiều rộng" min="1" step="any" required />
                       <span class="field-suffix">mm</span>
                     </label>
                     <label class="input-field-recessed">
                       <span class="field-prefix">Cao</span>
-                      <input type="number" name="heightMm" data-label="Chiều cao" value="80" min="1" max="80" step="any" required />
+                      <input type="number" name="heightMm" data-label="Chiều cao" min="1" step="any" required />
                       <span class="field-suffix">mm</span>
                     </label>
                   </div>
-                  <p id="sizeHint" class="muted option-hint">Tối đa 120 × 80 mm. Ảnh giữ nguyên tỷ lệ khi vẽ.</p>
+                  <p id="sizeHint" class="muted option-hint">Ảnh giữ nguyên tỷ lệ khi vẽ.</p>
 
                   <!-- Single Prominent Auto-Tune CTA + Progressive Live Cards -->
                   <div class="auto-tune-box">
@@ -616,18 +616,18 @@
                         <div class="adv-section-label">Tốc độ và lệnh bút</div>
                         <div class="form-row">
                           <label>Tốc độ vẽ · mm/phút
-                            <input type="number" name="drawFeed" min="60" max="900" value="900" required />
+                            <input type="number" name="drawFeed" required />
                           </label>
                           <label>Chạy không · mm/phút
-                            <input type="number" name="controlledTravelFeed" min="60" max="2400" placeholder="Rapid của máy" />
+                            <input type="number" name="controlledTravelFeed" placeholder="Rapid của máy" />
                           </label>
                         </div>
                         <div class="form-row">
                           <label>Giá trị Z nâng bút
-                            <input type="number" name="penLiftZ" min="0.1" max="5" step="0.1" value="5" required />
+                            <input type="number" name="penLiftZ" min="0.1" step="0.1" required />
                           </label>
                           <label>Feed lệnh hạ · mm/phút
-                            <input type="number" name="penLowerFeed" min="60" max="300" value="300" required />
+                            <input type="number" name="penLowerFeed" required />
                           </label>
                         </div>
                       </div>
@@ -781,9 +781,9 @@
               <input name="id" placeholder="Mã máy (vd: cnc-02)" autocomplete="off" required />
               <input name="name" placeholder="Tên hiển thị" autocomplete="off" />
               <div class="add-dim-pair">
-                <input name="workWidth" type="number" placeholder="Rộng" aria-label="Chiều rộng mm" value="120" min="1" max="120" step="any" />
+                <input name="workWidth" type="number" placeholder="Rộng" aria-label="Chiều rộng mm" min="1" step="any" />
                 <span class="dim-x" aria-hidden="true">×</span>
-                <input name="workHeight" type="number" placeholder="Cao" aria-label="Chiều cao mm" value="80" min="1" max="80" step="any" />
+                <input name="workHeight" type="number" placeholder="Cao" aria-label="Chiều cao mm" min="1" step="any" />
                 <span class="dim-unit" aria-hidden="true">mm</span>
               </div>
               <button class="primary" type="submit">Thêm máy</button>

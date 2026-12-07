@@ -1,0 +1,50 @@
+{
+  "$comment": [
+    "Thời gian vẽ thật đo bằng đồng hồ. Bấm giờ từ lúc máy nhận file tới lúc bút nâng lên và về gốc xong.",
+    "Trước mỗi lần đo: khởi động lại ESP32 (xóa F modal còn sót từ lần chạy trước), đặt bút ở gốc.",
+    "measuredSeconds để null cho tới khi đo. Đo lại thì ghi số trung bình.",
+    "Nếu G-code trong thư mục này được sinh lại (đổi profile, đổi converter), phải đo lại."
+  ],
+  "firmware": "esp32s3_plotter @ b3c811101463e83c7d1d800a2740df39a05971a2 (HTTP) — ghi rõ bản firmware đã dùng khi đo",
+  "toleranceRatio": 0.1,
+  "drawings": [
+    {
+      "file": "lineart.gcode",
+      "gcodeSha256": "68c11f4168feb51a922e6fbef3b3b1aeb1841872b3a55378f72a1a34a52ee996",
+      "source": "docs/samples/lineart.png",
+      "params": {
+        "mode": "centerline",
+        "widthMm": 300,
+        "heightMm": 300
+      },
+      "note": "đường tâm, nhiều đoạn ngắn",
+      "measuredSeconds": null,
+      "measuredBy": null,
+      "measuredOn": null
+    },
+    {
+      "file": "logo-fill.gcode",
+      "gcodeSha256": "bb656cf79b7431ff6b1f08c644c6c5b00cfdd92739c7049c325f97990dadad92",
+      "source": "docs/samples/logo.png",
+      "params": {
+        "mode": "fill",
+        "widthMm": 120,
+        "heightMm": 120
+      },
+      "note": "tô gạch: nhiều đoạn thẳng dài, đổi chiều liên tục",
+      "measuredSeconds": null,
+      "measuredBy": null,
+      "measuredOn": null
+    },
+    {
+      "file": "feed-ladder.gcode",
+      "gcodeSha256": "140682043a10dccffa5d7c9caed6b53c6f87c65ddd253a1bb1d82816a54d3961",
+      "source": "docs/feed-ladder.gcode",
+      "params": null,
+      "note": "thang feed (tools/feed-ladder.js): nhiều lần nâng/hạ bút, 5 mức F",
+      "measuredSeconds": null,
+      "measuredBy": null,
+      "measuredOn": null
+    }
+  ]
+}

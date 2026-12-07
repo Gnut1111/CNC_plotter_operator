@@ -12,7 +12,7 @@ const { addPasswordUser } = require("./accounts");
 const { getSession, revokeUserSessions } = require("./sessions");
 const { disconnectMachine } = require("./mqttBroker");
 const { convert, DEFAULTS } = require("./converter");
-const { profile, machineArea, validateGcode } = require("./machine-profile");
+const { profile, machineArea, areaError, validateGcode } = require("./machine-profile");
 const { tuneInWorker } = require("./tune-worker");
 const dispatcher = require("./dispatcher");
 const { publicMachine, setOffline } = require("./statusService");
@@ -237,7 +237,7 @@ admin.post("/machines", (req, res) => {
   if (!/^[a-z0-9-]{2,32}$/.test(id)) return res.status(400).json({ error: "Mã máy chỉ gồm a-z, 0-9, '-' (2–32 ký tự)" });
   if (db.prepare("SELECT 1 FROM machines WHERE id = ?").get(id)) return res.status(409).json({ error: "Mã máy đã tồn tại" });
   const area = configuredArea(req.body, profile.workArea);
-  if (!area) return res.status(400).json({ error: "Vùng máy HTrang tối đa 120 × 80 mm, mỗi cạnh tối thiểu 1 mm." });
+  if (!area) return res.status(400).json({ error: areaError() });
   const token = newToken();
   db.prepare("INSERT INTO machines (id, name, token, work_width, work_height) VALUES (?, ?, ?, ?, ?)")
     .run(id, String(req.body.name || id), token, area.width, area.height);
@@ -256,7 +256,7 @@ admin.patch("/machines/:id", (req, res) => {
     return res.status(409).json({ error: "Thay quyền kết nối của máy tại MQTT broker ngoài." });
   }
   const area = configuredArea(req.body, machineArea(m));
-  if (!area) return res.status(400).json({ error: "Vùng máy HTrang tối đa 120 × 80 mm, mỗi cạnh tối thiểu 1 mm." });
+  if (!area) return res.status(400).json({ error: areaError() });
   if (m.enabled && !enabled && machineBusy(m.id)) {
     return res.status(409).json({ error: "Chờ phiên vẽ kết thúc trước khi tắt quyền kết nối của máy." });
   }
