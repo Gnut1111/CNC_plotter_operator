@@ -917,120 +917,18 @@
     return (Object.is(r, -0) ? 0 : r).toString();
   }
 
-  /* ---------------- Mô phỏng firmware để ước lượng thời gian ---------------- */
-  const arduinoConstrain = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
-
-  /** Arduino String.toFloat(): đọc số ở đầu chuỗi, không có số → 0. */
-  function toFloatArduino(s) {
-    const m = /^\s*[-+]?(\d+\.?\d*|\.\d+)/.exec(s);
-    return m ? parseFloat(m[0]) : 0;
-  }
-  /** hasParm/parseParm của firmware: khóa ở đầu dòng hoặc ngay sau dấu cách/tab. */
-  function fwParm(line, key) {
-    for (let i = 0; i < line.length; i++) {
-      if (line[i] === key && (i === 0 || line[i - 1] === " " || line[i - 1] === "\t"))
-        return toFloatArduino(line.substring(i + 1));
-    }
-    return NaN;
-  }
-
-  /**
-   * Thời gian (µs) của moveTo() trong esp32s3_plotter.ino cho N bước trục chính:
-   *   dMin = 1e6/(v·maxSPMM), dMax = 4·dMin
-   *   accelSteps = constrain(v²/(2a)·maxSPMM, 1, N/2)
-   *   ratio tuyến tính theo số bước, kẹp ≥ 0.15; mỗi bước = STEP_PULSE_US + d
-   * Mỗi dòng G-code là 1 lần moveTo → máy dừng hẳn ở cuối mỗi dòng.
-   */
-  const _rampCache = new Map();
-  function fwMoveTimeUs(N, spdMmS) {
-    if (N <= 0) return 0;
-    const spd = arduinoConstrain(spdMmS, 1, FW.maxSpeedMmS);
-    const spmm = Math.max(FW.stepsPerMmX, FW.stepsPerMmY);
-    const dMin = 1e6 / (spd * spmm), dMax = dMin * 4;
-    const A = arduinoConstrain(Math.trunc((spd * spd) / (2 * FW.accelMmS2) * spmm), 1, Math.trunc(N / 2));
-    const key = spd + "|" + A;
-    let ramp = _rampCache.get(key);
-    if (ramp === undefined) {
-      ramp = 0;
-      for (let k = 1; k <= A; k++) ramp += Math.trunc(dMax - (dMax - dMin) * Math.max(0.15, k / A));
-      _rampCache.set(key, ramp);
-    }
-    return FW.dirSetupUs + N * FW.stepPulseUs + 2 * ramp + (N - 2 * A) * Math.trunc(dMin);
-  }
-
-  /**
-   * Chạy "khô" G-code theo đúng cách firmware ESP32-S3 xử lý:
-   *  - ESP32 bỏ dòng trống/";"/"(", cắt comment ";", gửi từng dòng, chờ "ok"
-   *  - firmware: G90/G91/G20/G21/G94 modal; F của G0 → rapidRate, F khác → feedRate
-   *  - Tọa độ → bước bằng (long)(mm·steps/mm) (cắt phần lẻ)
-   *  - Z>0 → góc UP, Z≤0 → DOWN; chỉ tốn thời gian khi góc thực sự đổi
-   *  - Hết file (không STOP): ESP32 gửi thêm G28 → nhấc bút, về (0,0) bằng rapidRate
-   */
+  /* ---------------- Mô phỏng firmware để ước lượng thời gian ----------------
+     Mô hình nằm ở js/firmware-model.js — dùng CHUNG với server Pixel2Plot.
+     Không viết lại mô hình ở đây. */
+  const FM = (typeof module !== "undefined" && module.exports)
+    ? require("./firmware-model.js") : root.FirmwareModel;
+  if (!FM) throw new Error("Thiếu js/firmware-model.js — nạp file này trước js/core.js");
+  const { arduinoConstrain, toFloatArduino, fwParm } = FM;
+  const fwModel = FM.create(FW);
+  const fwMoveTimeUs = fwModel.fwMoveTimeUs;
+  /** Job HTTP (esp32s3_plotter): hết file firmware tự chạy G28. */
   function estimateJob(text, opt) {
-    const st = {
-      linesSent: 0, moveUs: 0, penMs: 0, commMs: 0, penChanges: 0, penDowns: 0,
-      drawLen: 0, travelLen: 0, homeReturnLen: 0, segments: 0,
-    };
-    let abs = true, mm = true;
-    let feed = FW.defaultFeedMmS, rapid = FW.defaultRapidMmS;
-    let sx = 0, sy = 0; // vị trí theo bước (firmware khởi động ở 0,0)
-    let angle = FW.zAngleUp;
-    const run = (raw, isHomeReturn) => {
-      let line = raw.trim();
-      const sc = line.indexOf(";");
-      if (sc >= 0) line = line.substring(0, sc).trim();
-      if (!line || line[0] === "(") return;
-      st.linesSent++;
-      st.commMs += opt.lineOverheadMs;
-      line = line.toUpperCase();
-      line = line.split(/[ \t]+/).filter((w) => {
-        if (w === "G90") { abs = true; return false; }
-        if (w === "G91") { abs = false; return false; }
-        if (w === "G21") { mm = true; return false; }
-        if (w === "G20") { mm = false; return false; }
-        return w !== "G94" && w !== "";
-      }).join(" ");
-      if (!line) return;
-      const isRapid = line.startsWith("G00") || line.startsWith("G0 ") || line === "G0";
-      const px = fwParm(line, "X"), py = fwParm(line, "Y"), pz = fwParm(line, "Z"), pf = fwParm(line, "F");
-      const uf = mm ? 1 : 25.4;
-      if (!isNaN(pf)) {
-        const v = arduinoConstrain(pf / 60 * uf, 0.1, FW.maxSpeedMmS);
-        if (isRapid) rapid = v; else feed = v;
-      }
-      const curX = sx / FW.stepsPerMmX, curY = sy / FW.stepsPerMmY;
-      const tx = isNaN(px) ? curX : abs ? px * uf : curX + px * uf;
-      const ty = isNaN(py) ? curY : abs ? py * uf : curY + py * uf;
-      const setAngle = (a) => {
-        if (a === angle) return;
-        st.penMs += opt.penTimeMs; st.penChanges++;
-        if (a === FW.zAngleDown) st.penDowns++;
-        angle = a;
-      };
-      if (!isNaN(pz)) setAngle(pz > 0 ? FW.zAngleUp : FW.zAngleDown);
-      const move = (x, y, spd) => {
-        const nx = Math.trunc(x * FW.stepsPerMmX), ny = Math.trunc(y * FW.stepsPerMmY);
-        const dx = nx - sx, dy = ny - sy;
-        if (!dx && !dy) return;
-        st.moveUs += fwMoveTimeUs(Math.max(Math.abs(dx), Math.abs(dy)), spd);
-        st.segments++;
-        const len = Math.hypot(dx / FW.stepsPerMmX, dy / FW.stepsPerMmY);
-        if (isHomeReturn) st.homeReturnLen += len;
-        if (angle === FW.zAngleDown) st.drawLen += len; else st.travelLen += len;
-        sx = nx; sy = ny;
-      };
-      if (line.startsWith("G01") || line.startsWith("G1 ") || line === "G1") move(tx, ty, feed);
-      else if (isRapid) move(tx, ty, rapid);
-      else if (line.startsWith("G28")) { setAngle(FW.zAngleUp); move(0, 0, rapid); }
-      else if (line.startsWith("G92")) {
-        if (!isNaN(px)) sx = Math.trunc(px * uf * FW.stepsPerMmX);
-        if (!isNaN(py)) sy = Math.trunc(py * uf * FW.stepsPerMmY);
-      }
-    };
-    for (const raw of text.split("\n")) run(raw, false);
-    run(FW.endOfJob, true); // ESP32 tự gửi khi hết file
-    st.timeSec = st.moveUs / 1e6 + st.penMs / 1000 + st.commMs / 1000;
-    return st;
+    return fwModel.estimateJob(text, { lineOverheadMs: opt.lineOverheadMs, penTimeMs: opt.penTimeMs, jobMode: "http" });
   }
 
   /**

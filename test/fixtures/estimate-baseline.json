@@ -1,0 +1,263 @@
+{
+ "1_mandala_net_manh.gcode": {
+  "estimate": {
+   "linesSent": 1429,
+   "moveUs": 297571128,
+   "penMs": 93840,
+   "commMs": 142.89999999999617,
+   "penChanges": 170,
+   "penDowns": 85,
+   "drawLen": 6724.374134083641,
+   "travelLen": 1779.7087879988846,
+   "homeReturnLen": 323.81289722197835,
+   "segments": 1260,
+   "timeSec": 391.55402799999996
+  },
+  "analyze": {
+   "linesSent": 1429,
+   "moveUs": 297571128,
+   "penMs": 93840,
+   "commMs": 142.89999999999617,
+   "dwellMs": 0,
+   "penChanges": 170,
+   "penDowns": 85,
+   "drawLen": 6724.374134083641,
+   "travelLen": 1779.7087879988846,
+   "homeReturnLen": 323.81289722197835,
+   "segments": 1260,
+   "timeSec": 391.55402799999996
+  }
+ },
+ "2_logo_net_day.gcode": {
+  "estimate": {
+   "linesSent": 171,
+   "moveUs": 62471844,
+   "penMs": 7728,
+   "commMs": 17.099999999999973,
+   "penChanges": 14,
+   "penDowns": 7,
+   "drawLen": 1507.3123539489818,
+   "travelLen": 868.5095829406807,
+   "homeReturnLen": 239.20251360054405,
+   "segments": 154,
+   "timeSec": 70.216944
+  },
+  "analyze": {
+   "linesSent": 171,
+   "moveUs": 62471844,
+   "penMs": 7728,
+   "commMs": 17.099999999999973,
+   "dwellMs": 0,
+   "penChanges": 14,
+   "penDowns": 7,
+   "drawLen": 1507.3123539489818,
+   "travelLen": 868.5095829406807,
+   "homeReturnLen": 239.20251360054405,
+   "segments": 154,
+   "timeSec": 70.216944
+  }
+ },
+ "2_logo_net_day_contour.gcode": {
+  "estimate": {
+   "linesSent": 310,
+   "moveUs": 102627268,
+   "penMs": 6624,
+   "commMs": 31.00000000000017,
+   "penChanges": 12,
+   "penDowns": 6,
+   "drawLen": 2723.937958622829,
+   "travelLen": 598.0813661389748,
+   "homeReturnLen": 264.1319850267389,
+   "segments": 296,
+   "timeSec": 109.282268
+  },
+  "analyze": {
+   "linesSent": 310,
+   "moveUs": 102627268,
+   "penMs": 6624,
+   "commMs": 31.00000000000017,
+   "dwellMs": 0,
+   "penChanges": 12,
+   "penDowns": 6,
+   "drawLen": 2723.937958622829,
+   "travelLen": 598.0813661389748,
+   "homeReturnLen": 264.1319850267389,
+   "segments": 296,
+   "timeSec": 109.282268
+  }
+ },
+ "3_chu_tieng_viet.gcode": {
+  "estimate": {
+   "linesSent": 399,
+   "moveUs": 72572446,
+   "penMs": 40848,
+   "commMs": 39.9000000000003,
+   "penChanges": 74,
+   "penDowns": 37,
+   "drawLen": 1320.141473119604,
+   "travelLen": 1021.8961803965291,
+   "homeReturnLen": 138.0112694207486,
+   "segments": 329,
+   "timeSec": 113.460346
+  },
+  "analyze": {
+   "linesSent": 399,
+   "moveUs": 72572446,
+   "penMs": 40848,
+   "commMs": 39.9000000000003,
+   "dwellMs": 0,
+   "penChanges": 74,
+   "penDowns": 37,
+   "drawLen": 1320.141473119604,
+   "travelLen": 1021.8961803965291,
+   "homeReturnLen": 138.0112694207486,
+   "segments": 329,
+   "timeSec": 113.460346
+  }
+ },
+ "4_hoat_hinh_meo.gcode": {
+  "estimate": {
+   "linesSent": 342,
+   "moveUs": 90693608,
+   "penMs": 15456,
+   "commMs": 34.200000000000216,
+   "penChanges": 28,
+   "penDowns": 14,
+   "drawLen": 2266.490094738562,
+   "travelLen": 932.5074881217328,
+   "homeReturnLen": 344.3370282944294,
+   "segments": 314,
+   "timeSec": 106.183808
+  },
+  "analyze": {
+   "linesSent": 342,
+   "moveUs": 90693608,
+   "penMs": 15456,
+   "commMs": 34.200000000000216,
+   "dwellMs": 0,
+   "penChanges": 28,
+   "penDowns": 14,
+   "drawLen": 2266.490094738562,
+   "travelLen": 932.5074881217328,
+   "homeReturnLen": 344.3370282944294,
+   "segments": 314,
+   "timeSec": 106.183808
+  }
+ },
+ "5_scan_co_nhieu.gcode": {
+  "estimate": {
+   "linesSent": 345,
+   "moveUs": 91901452,
+   "penMs": 14352,
+   "commMs": 34.50000000000022,
+   "penChanges": 26,
+   "penDowns": 13,
+   "drawLen": 2246.9976879564724,
+   "travelLen": 936.4610684495165,
+   "homeReturnLen": 344.6747282917768,
+   "segments": 315,
+   "timeSec": 106.287952
+  },
+  "analyze": {
+   "linesSent": 345,
+   "moveUs": 91901452,
+   "penMs": 14352,
+   "commMs": 34.50000000000022,
+   "dwellMs": 0,
+   "penChanges": 26,
+   "penDowns": 13,
+   "drawLen": 2246.9976879564724,
+   "travelLen": 936.4610684495165,
+   "homeReturnLen": 344.6747282917768,
+   "segments": 315,
+   "timeSec": 106.287952
+  }
+ },
+ "6_hinh_kiem_thu.gcode": {
+  "estimate": {
+   "linesSent": 160,
+   "moveUs": 99924476,
+   "penMs": 17664,
+   "commMs": 15.99999999999996,
+   "penChanges": 32,
+   "penDowns": 16,
+   "drawLen": 3470.1028971143487,
+   "travelLen": 863.7881054126592,
+   "homeReturnLen": 377.60052966064546,
+   "segments": 126,
+   "timeSec": 117.604476
+  },
+  "analyze": {
+   "linesSent": 160,
+   "moveUs": 99924476,
+   "penMs": 17664,
+   "commMs": 15.99999999999996,
+   "dwellMs": 0,
+   "penChanges": 32,
+   "penDowns": 16,
+   "drawLen": 3470.1028971143487,
+   "travelLen": 863.7881054126592,
+   "homeReturnLen": 377.60052966064546,
+   "segments": 126,
+   "timeSec": 117.604476
+  }
+ },
+ "demo_A4_meo.gcode": {
+  "estimate": {
+   "linesSent": 221,
+   "moveUs": 58472476,
+   "penMs": 15456,
+   "commMs": 22.100000000000044,
+   "penChanges": 28,
+   "penDowns": 14,
+   "drawLen": 1470.0890137632985,
+   "travelLen": 777.0197448651411,
+   "homeReturnLen": 309.69998673392365,
+   "segments": 192,
+   "timeSec": 73.950576
+  },
+  "analyze": {
+   "linesSent": 221,
+   "moveUs": 58472476,
+   "penMs": 15456,
+   "commMs": 22.100000000000044,
+   "dwellMs": 0,
+   "penChanges": 28,
+   "penDowns": 14,
+   "drawLen": 1470.0890137632985,
+   "travelLen": 777.0197448651411,
+   "homeReturnLen": 309.69998673392365,
+   "segments": 192,
+   "timeSec": 73.950576
+  }
+ },
+ "mau_hieu_chuan.gcode": {
+  "estimate": {
+   "linesSent": 535,
+   "moveUs": 63108452,
+   "penMs": 46368,
+   "commMs": 53.50000000000049,
+   "penChanges": 84,
+   "penDowns": 42,
+   "drawLen": 1851.3390968968674,
+   "travelLen": 703.4617147918977,
+   "homeReturnLen": 173.92596125938186,
+   "segments": 447,
+   "timeSec": 109.529952
+  },
+  "analyze": {
+   "linesSent": 535,
+   "moveUs": 63108452,
+   "penMs": 46368,
+   "commMs": 53.50000000000049,
+   "dwellMs": 0,
+   "penChanges": 84,
+   "penDowns": 42,
+   "drawLen": 1851.3390968968674,
+   "travelLen": 703.4617147918977,
+   "homeReturnLen": 173.92596125938186,
+   "segments": 447,
+   "timeSec": 109.529952
+  }
+ }
+}
