@@ -15,7 +15,6 @@ test("registration and Google callback share account roles and session rules", {
   t.after(async () => {
     globalThis.fetch = clientFetch;
     await new Promise((resolve) => server.close(resolve));
-    await rm(directory, { recursive: true, force: true });
   });
   await once(server, "listening");
   const origin = `http://127.0.0.1:${server.address().port}`;
@@ -30,6 +29,8 @@ test("registration and Google callback share account roles and session rules", {
   app.use("/api/auth", require("../src/auth").router);
   const { db } = require("../src/db");
   t.after(() => db.close());
+  // Xóa thư mục SAU khi đóng CSDL: Windows không cho xóa file SQLite đang mở (EBUSY).
+  t.after(() => rm(directory, { recursive: true, force: true }));
 
   const { generateKeyPair, exportJWK, SignJWT } = await import("jose");
   const { privateKey, publicKey } = await generateKeyPair("RS256");
