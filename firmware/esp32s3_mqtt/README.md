@@ -71,6 +71,10 @@ Bảng `huge_app` không có OTA. Firmware không dùng phân vùng SPIFFS vì j
 
 ## Kiểm tra kết nối trên máy thật
 
+> **Cảnh báo trước khi bật nguồn:** đưa đầu bút về sát góc gốc (X nhỏ nhất, Y nhỏ nhất) **bằng tay**, rồi mới bật nguồn hoặc nhấn RST.
+>
+> Firmware lấy vị trí lúc khởi động làm (0,0). Nó không có soft limit, và máy không có công tắc hành trình. Nếu gốc nằm giữa bàn, các lệnh di chuyển bên dưới có thể làm xe trượt đâm vào khung.
+
 1. Chạy server. Tạo máy `cnc-01` ở Quản trị → Máy CNC và lấy token.
 2. Điền `secrets.h`, nạp firmware, mở Serial Monitor ở 115200 baud.
 3. Serial phải in lần lượt:
@@ -78,11 +82,17 @@ Bảng `huge_app` không có OTA. Firmware không dùng phân vùng SPIFFS vì j
    - `[mqtt] da ket noi (lan 1)`
 4. Trang Quản trị phải thấy máy online với state `BOOT`.
 5. Đo khoảng hở nhịp tim khi máy đang chạy:
-   - gõ một lệnh dài qua Serial, ví dụ `G1 X300 Y0 F600` (khoảng 30 s), rồi `G1 X0 Y0 F600`;
+   - nâng bút trước: gõ `PENUP` qua Serial;
+   - gõ `G1 X150 Y0 F300` (5 mm/s, khoảng 30 s, chỉ đi nửa trục X), rồi `G1 X0 Y0 F300` để về;
    - xem các dòng `khoang ho nhip tim lon nhat KHI MAY CHAY`;
    - mỗi 60 s firmware in dòng `[mqtt] thong ke: …`.
 
    Khoảng hở phải ở quanh 5 000 ms. **Trên 10 000 ms là lỗi**: firmware in `LOI: …`, và cần báo lại trước khi làm tiếp.
 6. Tắt router hoặc broker vài chục giây rồi bật lại. Kiểm tra hai điều:
    - server thấy máy `OFFLINE` (do LWT hoặc quá 15 s không có nhịp tim);
-   - sau đó máy kết nối lại với event `RECONNECTED`.
+   - sau đó máy kết nối lại với event `RECONNECTED`, và Serial in `da ket noi + subscribe cnc/<id>/cmd, cnc/<id>/file OK (lan 2)`.
+7. **Bước cuối của bài thử ngắt mạng (bắt buộc):** sau khi máy kết nối lại, gửi một lệnh từ server xuống. Serial phải in `[mqtt] cmd (…): {"cmd":"HOME"}`.
+
+   Bước này cần thiết vì `cleanSession = true` khiến broker xóa subscription mỗi lần máy rớt. Nếu máy không subscribe lại, nó vẫn gửi nhịp tim bình thường nhưng không nhận được lệnh nào. Dòng log `subscribe … OK` chỉ cho biết broker đã chấp nhận; bước này kiểm cả đường đi của lệnh.
+
+   Cách gửi: trang Quản trị → Máy CNC → **Về gốc**. Server chỉ gửi HOME khi máy báo `IDLE` hoặc `ERROR` (`POST /api/admin/machines/:id/home`). Bản hiện tại luôn báo `BOOT`, nên server trả 409 và **chưa làm được bước này**. Bước này làm với bản có state machine, khi máy báo `IDLE` sau khởi động.

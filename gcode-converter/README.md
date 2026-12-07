@@ -91,6 +91,7 @@ Có thể gõ G-code trực tiếp vào Serial Monitor để debug: mỗi dòng 
      - điểm ngoài vùng vẽ, kể cả điểm trên cung tròn;
      - file vượt ngưỡng bộ nhớ job (4000 KB).
    - **Lệnh trực tiếp**: gửi qua `/cmd`, tối đa 191 byte, không tự về Home. Web hiện phản hồi `← 200 ok` hoặc `← 409 Máy đang bận`.
+     **Cảnh báo:** lệnh trực tiếp và Jog không qua bước kiểm "điểm ngoài vùng vẽ". Firmware cũng không có soft limit hay công tắc hành trình. Tọa độ lớn (ví dụ `G1 X300`) có thể làm xe trượt đâm vào khung nếu gốc (0,0) không nằm ở góc máy. Xem bước 2 của mục dưới.
 
 ## Quy trình chạy máy thật
 

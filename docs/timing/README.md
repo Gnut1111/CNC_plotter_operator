@@ -18,7 +18,8 @@ Mục đích: kiểm mô hình thời gian (`gcode-converter/js/firmware-model.j
 
 ## Mỗi lần đo
 
-1. Đặt bút ở **góc gốc** (X nhỏ nhất, Y nhỏ nhất). Sau lần vẽ trước, bút đã tự về gốc.
+1. Đặt bút ở **góc gốc** (X nhỏ nhất, Y nhỏ nhất). Sau lần vẽ trước, bút đã tự về gốc. Lần đầu, hoặc khi không chắc bút đang ở gốc, hãy đẩy tay về góc **trước** khi bật nguồn hoặc nhấn RST.
+   **Cảnh báo:** firmware không có soft limit, và máy không có công tắc hành trình. Các file đo chạy tới X 304, Y 250. Nếu gốc nằm sai chỗ, xe trượt sẽ đâm vào khung.
 2. Bấm nút **RST** trên ESP32-S3 và chờ khoảng 3 s. Việc này xóa F modal còn sót, nhấc bút và lấy vị trí hiện tại làm (0,0).
 3. Laptop bắt Wi-Fi `MayVe_ESP32` (mật khẩu là `SOFTAP_PASSWORD` trong `secrets.h`).
 4. Đứng ở **gốc repo**, chạy lệnh gửi bên dưới. Khi lệnh in `ok` thì **bắt đầu bấm giờ**.
