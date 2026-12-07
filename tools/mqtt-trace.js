@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Ghi và so chuỗi bản tin cnc/<id>/status của một máy (firmware thật hoặc simulator/sim.js)
-// trên CÙNG một job và CÙNG một kịch bản lệnh — MERGE_PLAN.md §7.
+// trên CÙNG một job và CÙNG một kịch bản lệnh. Xem firmware/esp32s3_mqtt/README.md.
 //
 // Công cụ tự dựng broker MQTT (aedes của server) và đóng vai server: gửi START_JOB + các gói
 // file như dispatcher, rồi gửi lệnh theo kịch bản. Vì vậy phải TẮT server Pixel2Plot (hoặc dùng

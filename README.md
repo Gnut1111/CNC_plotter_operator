@@ -12,7 +12,7 @@ web/         Giao diện web (HTML/CSS/JS thuần, server phục vụ tĩnh)
 simulator/   Máy CNC giả lập qua MQTT — test web/server khi chưa có phần cứng
 firmware/    Firmware ESP32 (2 lõi: mạng + điều khiển CNC)
 hardware/    Sơ đồ nguyên lý, BOM, bản vẽ cơ khí
-docs/        Giao thức MQTT, API, dàn ý báo cáo
+docs/        Giao thức MQTT, API, thông số máy và quy trình đo
 ```
 
 ## Chạy thử (cần Node.js ≥ 22.5)
@@ -76,5 +76,7 @@ Tạo ảnh so sánh (ảnh gốc | cấu hình cũ | 3 phương án tự độn
 ## Tài liệu
 - [Giao thức MQTT Server ⇄ Máy](docs/mqtt-protocol.md) — **nhóm firmware đọc file này**
 - [REST API & WebSocket](docs/api.md)
-- [Dàn ý báo cáo giữa kì](docs/midterm-slides.md)
+- [Cấu hình máy](docs/machine-profile.md)
+- [Hướng dẫn nạp và kiểm tra firmware MQTT](firmware/esp32s3_mqtt/README.md)
+- [Đo thời gian vẽ trên máy thật](docs/timing/README.md)
 - [Quy trình làm việc chung](CONTRIBUTING.md)
