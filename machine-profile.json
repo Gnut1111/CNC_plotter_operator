@@ -1,0 +1,80 @@
+{
+  "$comment": [
+    "NGUỒN THÔNG SỐ MÁY DUY NHẤT. Server đọc trực tiếp file này (server/src/machine-profile.js).",
+    "Firmware và web tĩnh không đọc được JSON lúc chạy, nên chúng giữ bản sao hằng số;",
+    "tools/check-firmware-profile.js so các bản sao đó với file này (chạy trong npm test).",
+    "Bảng 'mirrors' bên dưới liệt kê đúng từng hằng số phải khớp. Đổi số ở đây thì sửa cả các bản sao."
+  ],
+  "name": "Máy vẽ ESP32-S3-N16R8 (một vi điều khiển)",
+  "firmwareRef": {
+    "repo": "gcode-converter",
+    "file": "esp32s3_plotter/esp32s3_plotter.ino",
+    "commit": "b3c811101463e83c7d1d800a2740df39a05971a2",
+    "note": "Bản firmware HTTP/SoftAP đã chạy thật trên máy. Khối chuyển động của firmware MQTT phải giống hệt bản này."
+  },
+
+  "workArea": { "width": 350, "height": 350 },
+  "workAreaNote": "Hành trình đo trên máy thật: jog 7 × 50 mm mỗi trục (Y còn dư ~30 mm). Không có công tắc hành trình: gốc (0,0) là vị trí bút lúc bật nguồn.",
+
+  "stepsPerMm": { "x": 80, "y": 79 },
+  "maxSpeedMmS": 80,
+  "accelMmS2": 400,
+  "defaultFeedMmS": 25,
+  "defaultRapidMmS": 50,
+  "stepPulseUs": 10,
+  "dirSetupUs": 10,
+
+  "minFeed": 60,
+  "rapidFeed": 3000,
+  "controlledTravelMax": 3000,
+  "drawFeedMax": 3000,
+  "drawFeedDefault": 1800,
+  "drawFeedVerifiedMax": null,
+  "drawFeedNote": "drawFeedDefault là tạm thời. Vẽ file tools/feed-ladder.js trên máy thật, chọn mức cao nhất còn nét sạch, điền vào drawFeedVerifiedMax rồi nâng drawFeedDefault lên mức đó.",
+
+  "servo": {
+    "angleUp": 50,
+    "angleDown": 105,
+    "slewMsPerDeg": 8,
+    "settleMs": 120
+  },
+  "penLiftMax": 5,
+  "penLowerFeedMax": 300,
+
+  "maxLineBytes": 96,
+  "jobMaxBytes": 4194304,
+  "lineOverheadMs": 0.1,
+
+  "mirrors": {
+    "firmware": {
+      "STEPS_PER_MM_X": "stepsPerMm.x",
+      "STEPS_PER_MM_Y": "stepsPerMm.y",
+      "MAX_SPEED_MM_S": "maxSpeedMmS",
+      "ACCEL_MM_S2": "accelMmS2",
+      "DEFAULT_FEED_MM_S": "defaultFeedMmS",
+      "DEFAULT_RAPID_MM_S": "defaultRapidMmS",
+      "STEP_PULSE_US": "stepPulseUs",
+      "DIR_SETUP_US": "dirSetupUs",
+      "Z_ANGLE_UP": "servo.angleUp",
+      "Z_ANGLE_DOWN": "servo.angleDown",
+      "Z_SLEW_DELAY_MS": "servo.slewMsPerDeg",
+      "Z_SETTLE_MS": "servo.settleMs",
+      "MAX_LINE_LEN": "maxLineBytes"
+    },
+    "webCore": {
+      "stepsPerMmX": "stepsPerMm.x",
+      "stepsPerMmY": "stepsPerMm.y",
+      "maxSpeedMmS": "maxSpeedMmS",
+      "accelMmS2": "accelMmS2",
+      "stepPulseUs": "stepPulseUs",
+      "dirSetupUs": "dirSetupUs",
+      "defaultFeedMmS": "defaultFeedMmS",
+      "defaultRapidMmS": "defaultRapidMmS",
+      "zAngleUp": "servo.angleUp",
+      "zAngleDown": "servo.angleDown",
+      "zSlewMsPerDeg": "servo.slewMsPerDeg",
+      "zSettleMs": "servo.settleMs",
+      "maxLineLen": "maxLineBytes"
+    }
+  }
+}
