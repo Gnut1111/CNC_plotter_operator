@@ -1,14 +1,20 @@
 # Đo thời gian vẽ thật
 
+1. Chép `gcode-converter/esp32s3_plotter/secrets.example.h` thành `gcode-converter/esp32s3_plotter/secrets.h` (file này không được commit).
+2. Trong `secrets.h`, điền mật khẩu SoftAP vào `SOFTAP_PASSWORD` (8–63 ký tự). SSID giữ là `MayVe_ESP32`, khai báo trong `esp32s3_plotter.ino`.
+3. Nạp `gcode-converter/esp32s3_plotter/esp32s3_plotter.ino` như cũ: ESP32S3 Dev Module, Flash 16MB, PSRAM **OPI PSRAM**. FQBN cho arduino-cli: `esp32:esp32:esp32s3:PSRAM=opi,FlashSize=16M,FlashMode=qio,CDCOnBoot=cdc,PartitionScheme=default`.
+
 Mục đích: kiểm mô hình thời gian (`gcode-converter/js/firmware-model.js`) sai số < 10 % so với đồng hồ. Kết quả điền vào [`measurements.json`](measurements.json); `server/test/timing.test.js` đọc file này.
 
 Đo bằng **firmware HTTP đã kiểm chứng** (`gcode-converter/esp32s3_plotter`, mốc `b3c81110`). Test `bộ đo dùng được cho firmware MQTT` bảo đảm trên các file này hai firmware chạy cùng thời gian (chênh < 0,1 %).
 
-| File | Ước lượng | Nội dung |
-|---|---|---|
-| `lineart.gcode` | ~75 s | đường tâm, nhiều đoạn ngắn |
-| `logo-fill.gcode` | ~8 phút | tô kín |
-| `feed-ladder.gcode` | ~6 phút | thang feed F900–F3000 (cũng dùng để chọn `drawFeedVerifiedMax`) |
+| File | Ước lượng | Nội dung | Vùng nét vẽ (mm, tính từ gốc) | Dán giấy A4 nằm ngang (297 × 210) |
+|---|---|---|---|---|
+| `lineart.gcode` | ~75 s | đường tâm, nhiều đoạn ngắn | X 63→294, Y 100→250 (231 × 149) | **giữa bàn**: tâm tờ giấy ở (175, 175), tức mép trái cách gốc ~27 mm, mép dưới cách gốc ~70 mm |
+| `logo-fill.gcode` | ~8 phút | tô kín | X 129→223, Y 127→220 (94 × 93) | **giữa bàn**, như trên |
+| `feed-ladder.gcode` | ~6 phút | thang feed F900–F3000 (cũng dùng để chọn `drawFeedVerifiedMax`) | X 15→304, Y 15→74 (289 × 59) | **sát góc gốc**: mép trái cách gốc ~10 mm, mép dưới cách gốc ≤ 15 mm |
+
+**Vì sao giấy không đặt ở góc như thói quen:** máy không có công tắc hành trình, nên gốc (0,0) là vị trí bút lúc bật nguồn (hoặc lúc RST). Bản vẽ sinh từ ảnh được **căn giữa vùng máy 350 × 350**, tức tâm ở (175, 175), không nằm sát gốc. Giấy dán ở góc thì nét vẽ tràn ra ngoài. Riêng thang feed do `tools/feed-ladder.js` sinh thì đặt từ (15, 15).
 
 ## Mỗi lần đo
 
