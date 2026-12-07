@@ -299,7 +299,7 @@ function enterApp() {
   connectWs();
   pendingSend = readPendingSend();
   const session = app.session;
-  const machinesReady = loadMachines().catch((err) => toast(err.message, "err"));
+  const machinesReady = Promise.all([loadMachineProfile(), loadMachines()]).catch((err) => toast(err.message, "err"));
   refreshTrackedJob().catch((err) => toast(err.message, "err"));
   draftLoading = true;
   machinesReady.then(() => app.session === session && restoreDraft()).finally(() => {
@@ -444,9 +444,35 @@ const drawingEditor = mountDrawingEditor({
   },
 });
 
+// Thông số máy đọc từ server (machine-profile.json) — không ghi số máy trong HTML/JS.
+let machineProfile = null;
+
+async function loadMachineProfile() {
+  const { profile, defaults } = await api("/converter/defaults");
+  machineProfile = profile;
+  const set = (input, attrs) => {
+    if (!input) return;
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k === "value") { if (input.value === "") input.value = v; input.defaultValue = v; }
+      else input[k] = v;
+    }
+  };
+  set(form.widthMm, { max: profile.workArea.width, value: defaults.widthMm });
+  set(form.heightMm, { max: profile.workArea.height, value: defaults.heightMm });
+  set(form.drawFeed, { min: profile.minFeed, max: profile.drawFeedMax, value: defaults.drawFeed });
+  set(form.controlledTravelFeed, { min: profile.minFeed, max: profile.controlledTravelMax });
+  set(form.penLiftZ, { max: profile.penLiftMax, value: defaults.penLiftZ });
+  set(form.penLowerFeed, { min: profile.minFeed, max: profile.penLowerFeedMax, value: defaults.penLowerFeed });
+  const add = $("#addMachineForm");
+  set(add.workWidth, { max: profile.workArea.width, value: profile.workArea.width });
+  set(add.workHeight, { max: profile.workArea.height, value: profile.workArea.height });
+  updateSizeLimits();
+}
+
 function workArea() {
   const machine = app.machines.find((m) => m.id === app.selectedMachine);
-  return machine ? { w: machine.work_width, h: machine.work_height } : { w: 120, h: 80 };
+  if (machine) return { w: machine.work_width, h: machine.work_height };
+  return machineProfile ? { w: machineProfile.workArea.width, h: machineProfile.workArea.height } : { w: 1, h: 1 };
 }
 
 function updateSizeLimits() {
@@ -1271,7 +1297,7 @@ function renderMachineInfo() {
 
 function machineBedSvg(m) {
   const maxW = 92, maxH = 56;
-  const ratio = (m.work_width || 120) / (m.work_height || 80);
+  const ratio = (m.work_width || 1) / (m.work_height || 1);
   const w = ratio >= maxW / maxH ? maxW : Math.max(36, Math.round(maxH * ratio));
   const h = ratio >= maxW / maxH ? Math.max(28, Math.round(maxW / ratio)) : maxH;
   const x = Math.round((116 - w) / 2);
