@@ -50,6 +50,16 @@ Trước đây ESP32 lo Wi-Fi/web còn Pico lo G-code/stepper/servo, hai bên n�
 | Flash Size | 16MB (128Mb) |
 | PSRAM | **OPI PSRAM** (bắt buộc để nhận file tới 4 MB; tắt thì chỉ còn 64 KB) |
 | USB CDC On Boot | Enabled nếu cắm cổng "USB" (native) để xem log |
+| Flash Mode | QIO 80MHz (mặc định) |
+| Partition Scheme | Default 4MB with spiffs (1.2MB APP/1.5MB SPIFFS) (mặc định) |
+
+FQBN cho arduino-cli (bản đã kiểm chứng, giữ nguyên — sketch chiếm 1045214 / 1310720 byte, 79 %):
+
+```
+esp32:esp32:esp32s3:PSRAM=opi,FlashSize=16M,FlashMode=qio,CDCOnBoot=cdc,PartitionScheme=default
+```
+
+Bảng phân vùng mặc định là của bo 4 MB (app 1,2 MB) dù flash là 16 MB. Bản này giữ nguyên như đã chạy thật; firmware MQTT (`firmware/esp32s3_mqtt/`) dùng bảng lớn hơn.
 
 Trước khi biên dịch: chép `esp32s3_plotter/secrets.example.h` thành `esp32s3_plotter/secrets.h` và đặt mật khẩu SoftAP (`SOFTAP_PASSWORD`, 8–63 ký tự). File `secrets.h` không được commit. Thiếu file này thì trình biên dịch báo lỗi rõ ràng.
 
