@@ -6,6 +6,7 @@ const sharp = require("sharp");
 const { autoTune, convert, assessGcode } = require("../src/converter");
 const { profile, validateGcode } = require("../src/machine-profile");
 
+// Vùng thử cố định, tách khỏi machine-profile.json để số liệu benchmark không đổi theo máy.
 const area = { width: 120, height: 80 };
 
 test("auto-tune ranks two reproducible setups while preserving machine settings", async () => {
@@ -25,7 +26,7 @@ test("auto-tune ranks two reproducible setups while preserving machine settings"
     for (const [key, value] of Object.entries(candidate.metrics)) assert.equal(stats[key], value, key);
     assert.equal(params.penUp, profile.penUp);
     assert.equal(params.penDown, profile.penDown);
-    assert.equal(params.drawFeed, profile.drawFeed);
+    assert.equal(params.drawFeed, profile.drawFeedMax); // F9500 bị kẹp về trần
     assert.equal(params.travelFeed, profile.rapidFeed);
     assert.match(gcode, /\nG21\nG90\nG0 Z5\n/);
     assert.equal(validateGcode(gcode, area), null);
@@ -40,7 +41,7 @@ test("auto-tune ranks two reproducible setups while preserving machine settings"
         const [, mode, x, y, feed] = match;
         assert.equal(penDown, mode === "1");
         assert.ok(+x >= 0 && +x <= area.width && +y >= 0 && +y <= area.height);
-        if (penDown) assert.equal(+feed, profile.drawFeed);
+        if (penDown) assert.equal(+feed, profile.drawFeedMax);
       } else {
         assert.match(line, /^(?:;.*|G21|G90|M2)$/);
       }
@@ -57,13 +58,15 @@ test("blank images return no recommendation", async () => {
 
 test("the machine profile clamps oversized requests and rejects stale or oversized G-code", async () => {
   const image = await readFile(join(__dirname, "../../docs/samples/lineart.png"));
-  const { params, gcode } = await convert(image, { widthMm: 999, heightMm: 999 }, { width: 200, height: 200 });
-  assert.equal(params.widthMm, 120);
-  assert.equal(params.heightMm, 80);
-  assert.equal(validateGcode(gcode, area), null);
-  assert.match(validateGcode(gcode.replaceAll(profile.penUp, "M5"), area), /cấu hình máy/);
-  assert.match(validateGcode(gcode.replace("F900", "F1500"), area), /chuyển động/);
-  assert.match(validateGcode(gcode.replace(/G0 X[\d.]+ Y[\d.]+/, "G0 X121 Y0"), area), /vượt vùng/);
+  const big = { width: profile.workArea.width + 100, height: profile.workArea.height + 100 };
+  const { params, gcode } = await convert(image, { widthMm: 9999, heightMm: 9999 }, big);
+  assert.equal(params.widthMm, profile.workArea.width);
+  assert.equal(params.heightMm, profile.workArea.height);
+  const full = profile.workArea;
+  assert.equal(validateGcode(gcode, full), null);
+  assert.match(validateGcode(gcode.replaceAll(profile.penUp, "M5"), full), /cấu hình máy/);
+  assert.match(validateGcode(gcode.replace(`F${profile.drawFeedDefault}`, `F${profile.drawFeedMax + 1}`), full), /chuyển động/);
+  assert.match(validateGcode(gcode.replace(/G0 X[\d.]+ Y[\d.]+/, `G0 X${full.width + 1} Y0`), full), /vượt vùng/);
   assert.match(validateGcode(gcode, { width: 1, height: 1 }), /vượt vùng/);
 });
 
@@ -79,8 +82,8 @@ test("bounded motion overrides change G-code and ETA while retaining the traced 
   assert.equal(validateGcode(gcode, area), null);
   assert.match(gcode, /G0 Z2\.5\nG1 X[\d.]+ Y[\d.]+ F1200\nG1 Z0 F180\nG1 X[\d.]+ Y[\d.]+ F600/);
   assert.ok(gcode.endsWith("G1 X0 Y0 F1200\nM2\n"));
-  assert.match(validateGcode(gcode.replace("F1200", "F2401"), area), /chuyển động/);
-  assert.match(validateGcode(gcode.replace("F600", "F901"), area), /chuyển động/);
+  assert.match(validateGcode(gcode.replace("F1200", `F${profile.controlledTravelMax + 1}`), area), /chuyển động/);
+  assert.match(validateGcode(gcode.replace("F600", `F${profile.drawFeedMax + 1}`), area), /chuyển động/);
   assert.match(validateGcode(gcode.replace("G0 Z2.5", "G0 Z0"), area), /cấu hình máy/);
   assert.match(validateGcode(gcode.replace("G1 Z0 F180", "G1 Z0 F301"), area), /chuyển động/);
 
@@ -108,7 +111,7 @@ test("strict score detects spilled ink that is close to the original", async () 
     <rect width="100" height="100" fill="white"/>
     <path d="M10 50h80" stroke="black" stroke-width="0.7"/>
   </svg>`)).png().toBuffer();
-  const gcode = (y) => `${profile.penUp}\nG0 X30 Y${y}\n${profile.penDown}\nG1 X90 Y${y} F${profile.drawFeed}\n${profile.penUp}\n`;
+  const gcode = (y) => `${profile.penUp}\nG0 X30 Y${y}\n${profile.penDown}\nG1 X90 Y${y} F${profile.drawFeedDefault}\n${profile.penUp}\n`;
   const exact = await assessGcode(image, gcode(40), { penWidthMm: 0.5 }, area);
   const shifted = await assessGcode(image, gcode(40.25), { penWidthMm: 0.5 }, area);
   assert.ok(exact.iou > shifted.iou + 10);
