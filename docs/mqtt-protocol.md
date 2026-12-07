@@ -53,6 +53,7 @@ Mọi payload là **JSON UTF-8**.
 - `HOME`: chạy về gốc. Chỉ nhận khi `IDLE` hoặc `ERROR`; dùng để thoát `ERROR`. Máy hiện **không có công tắc hành trình**, nên đây là *soft-home*: nâng bút rồi về (0,0) logic, tức vị trí lúc bật nguồn. Xong thì về `IDLE` kèm sự kiện `READY`.
 - `START_JOB`, `PAUSE`, `RESUME`, `CANCEL` **bắt buộc** có `jobId` là số nguyên ≥ 1. Thiếu, `null`, chuỗi (`"12"`), `0`, số âm hoặc số lẻ đều tính là thiếu: máy không thực hiện, và gửi `CMD_REJECTED` với `error` `"<CMD>: MISSING_JOB_ID"`.
 - `PAUSE`/`RESUME`/`CANCEL` có `jobId` không khớp phiên máy đang chạy (hoặc máy không chạy phiên nào): máy **không** thực hiện, và gửi sự kiện `CMD_REJECTED` với `error` dạng `"<CMD> jobId=<n>: JOB_MISMATCH"`. Lệnh không nhận ở trạng thái hiện tại (vd `HOME` khi đang vẽ) cũng trả `CMD_REJECTED`.
+- Lý do trong `error` của `CMD_REJECTED`: `MISSING_JOB_ID`, `JOB_MISMATCH`, `NOT_IDLE` (`HOME` khi không `IDLE`/`ERROR`), `NOT_ALLOWED_IN_DRAWING` (`HOME` hoặc lệnh lạ khi đang vẽ), `UNKNOWN_CMD`, `BUSY (LOCAL)` (`HOME` khi đang chạy lệnh tay qua USB). `START_JOB` của job khác khi máy đang bận không trả `CMD_REJECTED` mà trả `FILE_ERROR` `"BUSY (<state>)"` kèm `jobId` của job bị từ chối.
 
 ## 4. Gói file (`cnc/<id>/file`)
 

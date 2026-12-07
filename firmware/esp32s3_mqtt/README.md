@@ -106,3 +106,45 @@ Bảng `huge_app` không có OTA. Firmware không dùng phân vùng SPIFFS vì j
    **Xóa dòng `SELFTEST_SCAN_BYTES` rồi nạp lại** trước khi chạy thật.
 
    Mỗi lần nhận job thật, Serial cũng in `[rx] quet <byte> byte trong <ms> ms, nhuong CPU …, nhip tim trong luc quet …`.
+
+## So với giả lập (`tools/mqtt-trace.js`)
+
+Làm sau khi máy thật đã qua các bước ở mục trên. Công cụ tự dựng broker MQTT và đóng vai server: gửi `START_JOB` và các gói file giống dispatcher, gửi lệnh theo kịch bản, rồi ghi lại mọi bản tin `cnc/<id>/status`. Chạy cùng một job và cùng một kịch bản trên máy thật và trên `simulator/sim.js`, rồi so hai bản ghi. Lệnh `compare` so trình tự state, event và error; nó bỏ qua `up`, nhịp tim và các bản tin chỉ có tiến độ.
+
+> **Máy sẽ vẽ thật.** Kẹp giấy, đưa bút về góc gốc bằng tay trước khi bật nguồn (xem cảnh báo ở trên).
+
+Chuẩn bị:
+
+- Cần `npm ci` trong `server/`, vì công cụ dùng `aedes` và `mqtt` của server.
+- Công cụ nghe cổng 1883 trên mọi địa chỉ, nên phải **tắt server Pixel2Plot** trước. Muốn dùng cổng khác thì thêm `--port` và đổi `MQTT_PORT` trong `secrets.h`.
+- `--token` là token trong `secrets.h`. Token không được ghi vào file kết quả.
+
+```
+# 1. Máy thật (cnc-01), PAUSE ở 30 % rồi RESUME
+node tools/mqtt-trace.js run --id cnc-01 --token <token> --gcode gcode-converter/test/fixtures/gcode/1_mandala_net_manh.gcode \
+  --step "progress:30=PAUSE" --step "state:PAUSED+3000=RESUME" --out fw.jsonl
+
+# 2. Giả lập, cùng job + kịch bản (hai terminal)
+node tools/mqtt-trace.js run --id sim-01 --token t --gcode gcode-converter/test/fixtures/gcode/1_mandala_net_manh.gcode \
+  --step "progress:30=PAUSE" --step "state:PAUSED+3000=RESUME" --out sim.jsonl
+node simulator/sim.js --id sim-01 --token t --url mqtt://127.0.0.1:1883
+
+# 3. So
+node tools/mqtt-trace.js compare fw.jsonl sim.jsonl
+```
+
+Firmware đã chạy sẵn thì công cụ chờ nhịp tim kế tiếp (≤ 5 s) rồi mới gửi job. Hết giờ (`--timeout`, mặc định 600 s) thì phần đã ghi vẫn được lưu và có đánh dấu `incomplete`.
+
+Các kịch bản nên chạy, giống các ca trong `server/test/sim-protocol.test.js`:
+
+| Kịch bản | Tham số |
+|---|---|
+| Job trọn vẹn | (không có `--step`) |
+| PAUSE / RESUME | `--step "progress:30=PAUSE" --step "state:PAUSED+3000=RESUME"` |
+| PAUSE lúc đang nhận file (C3) | `--step "start=PAUSE" --step "state:PAUSED+3000=RESUME"` |
+| CANCEL khi đang vẽ | `--step "progress:20=CANCEL"` |
+| Lệnh bị từ chối | `--step "progress:10=PAUSE#99" --step "progress:10=PAUSE#-" --step "progress:10=HOME"` |
+| Thiếu gói | `--drop-chunk 1` (máy không chạy dòng nào) |
+| Về gốc khi rảnh | `--step "state:IDLE=HOME"` (không có `--gcode`) |
+
+Sai khác thì `compare` in `≠` ở từng dòng khác và trả mã thoát 1. Sai khác nghĩa là sim **hoặc** firmware lệch giao thức: đối chiếu với `docs/mqtt-protocol.md` để biết bên nào sai.
