@@ -51,6 +51,7 @@ Mọi payload là **JSON UTF-8**.
 - `RESUME`: hạ bút lại (nếu trước đó đang hạ) và vẽ tiếp từ dòng đã dừng.
 - `CANCEL`: dừng, nâng bút, xóa file, gửi `CANCELLED`, về `IDLE`. Áp dụng khi `RECEIVING`, `DRAWING` hoặc `PAUSED`.
 - `HOME`: chạy về gốc. Chỉ nhận khi `IDLE` hoặc `ERROR`; dùng để thoát `ERROR`. Máy hiện **không có công tắc hành trình**, nên đây là *soft-home*: nâng bút rồi về (0,0) logic, tức vị trí lúc bật nguồn. Xong thì về `IDLE` kèm sự kiện `READY`.
+- `START_JOB`, `PAUSE`, `RESUME`, `CANCEL` **bắt buộc** có `jobId` là số nguyên ≥ 1. Thiếu, `null`, chuỗi (`"12"`), `0`, số âm hoặc số lẻ đều tính là thiếu: máy không thực hiện, và gửi `CMD_REJECTED` với `error` `"<CMD>: MISSING_JOB_ID"`.
 - `PAUSE`/`RESUME`/`CANCEL` có `jobId` không khớp phiên máy đang chạy (hoặc máy không chạy phiên nào): máy **không** thực hiện, và gửi sự kiện `CMD_REJECTED` với `error` dạng `"<CMD> jobId=<n>: JOB_MISMATCH"`. Lệnh không nhận ở trạng thái hiện tại (vd `HOME` khi đang vẽ) cũng trả `CMD_REJECTED`.
 
 ## 4. Gói file (`cnc/<id>/file`)
@@ -65,11 +66,13 @@ Mọi payload là **JSON UTF-8**.
 - Nhận đủ gói, **trước** `FILE_OK`, máy chạy khô cả file như bộ chuyển động sẽ chạy:
   - có từ `G91` (tọa độ tương đối) → `FILE_ERROR` `"G91_NOT_ALLOWED"`. Job MQTT chỉ dùng tọa độ tuyệt đối vì G91 cộng dồn sai số làm tròn (14 mm sau 2000 đoạn).
   - có điểm đích ra ngoài vùng máy (kể cả từng điểm trên cung `G2`/`G3`, tính cả `G20` và `G92`) → `FILE_ERROR` `"OUT_OF_BOUNDS"`. Đây là soft limit, vì firmware và phần cứng không có công tắc hành trình. Vùng máy nằm trong `caps.area`.
+  - có tham số firmware đọc (`X Y Z I J F S P`) không phải **số thập phân thường** `[+-]?(d+.d*|.d+)`, hoặc ra số không hữu hạn khi đổi sang float → `FILE_ERROR` `"BAD_NUMBER"`. Firmware đọc số bằng `atof`, hàm này nhận cả `nan`, `inf`, `0x10`, `1e2`, khoảng trắng đầu (`X 5`, và `G1 X Y5` ra X = 0) và bỏ qua rác sau số (`5abc`). NaN lọt qua mọi phép so sánh khoảng, nên soft limit không tự bắt được; vì vậy chỉ nhận số thập phân thường. Dấu `+` được nhận. Phần trong `(...)` và sau `;` là chú thích, không kiểm.
+  - Máy không dựa vào `validateGcode` của server: hậu quả của một số sai rơi vào phần cứng.
   - Đây là lỗi của **phiên**, không phải của máy: server đánh dấu phiên `FAILED` nhưng **không** đặt `needs_inspection`, vì máy chưa chạy dòng nào.
 - Ghi gói vào SD/Flash. Nhận đủ gói → kiểm tra `size` và CRC32 toàn file.
   - Đúng → gửi `FILE_OK`, rồi `JOB_READY` (state `READY`), rồi **tự bắt đầu vẽ** (state `DRAWING`).
   - Sai → `FILE_ERROR`.
-- Mã `error` của `FILE_ERROR`: `BUSY (<state>)`, `BUSY (LOCAL)` (đang chạy lệnh tay qua USB), `BAD_START_JOB`, `TOO_LARGE` (vượt bộ nhớ job 4 MB), `MISSING_CHUNK <n>`, `BAD_CHUNK <n>` (base64 hỏng), `CRC_MISMATCH <n>`, `SIZE_MISMATCH`, `FILE_CRC_MISMATCH`, `TIMEOUT`, `G91_NOT_ALLOWED`, `OUT_OF_BOUNDS`.
+- Mã `error` của `FILE_ERROR`: `BUSY (<state>)`, `BUSY (LOCAL)` (đang chạy lệnh tay qua USB), `BAD_START_JOB`, `TOO_LARGE` (vượt bộ nhớ job 4 MB), `MISSING_CHUNK <n>`, `BAD_CHUNK <n>` (base64 hỏng), `CRC_MISMATCH <n>`, `SIZE_MISMATCH`, `FILE_CRC_MISMATCH`, `TIMEOUT`, `G91_NOT_ALLOWED`, `OUT_OF_BOUNDS`, `BAD_NUMBER`.
 - CRC32 chuẩn IEEE 802.3 (giống `zlib.crc32`, ESP32: `esp_rom_crc32_le(0, buf, len)`), số nguyên **không dấu**.
 
 ## 5. Trạng thái (`cnc/<id>/status`)
