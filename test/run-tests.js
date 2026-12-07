@@ -1,6 +1,6 @@
 /* Test Node (không cần trình duyệt):  node test/run-tests.js
-   - Mô hình firmware (estimateJob) khớp hành vi pico_cnc.ino / esp32_plotter.ino
-   - Định dạng G-code sinh ra chỉ gồm lệnh Pico hiểu
+   - Mô hình firmware (estimateJob) khớp hành vi esp32s3_plotter.ino
+   - Định dạng G-code sinh ra chỉ gồm lệnh firmware hiểu
    - Test âm: bộ kiểm tra chặn G-code sai
    - Chạy pipeline trên ảnh PNG trong ../Anh_test (ảnh JPEG chạy bằng run-browser.js) */
 "use strict";
@@ -24,7 +24,7 @@ check("feed tối đa = MAX_SPEED_MM_S·60 = 4800 mm/min", D.maxFeed === 4800);
   const e = C.estimateJob("G21 G90\nG0 Z1\nG1 Z0\nG0 Z1\nG0 Z1\n", Object.assign({}, D, { lineOverheadMs: 0 }));
   check("bút chỉ tốn thời gian khi góc servo đổi (G0 Z1 lúc đang nhấc = 0)", e.penChanges === 2 && e.penMs === 2 * 552,
     `penChanges=${e.penChanges}`);
-  check("ESP32 tự gửi G28 cuối job (5 dòng + G28 = 6 dòng gửi Pico)", e.linesSent === 6, `linesSent=${e.linesSent}`);
+  check("firmware tự chạy G28 cuối job (5 dòng + G28 = 6 dòng)", e.linesSent === 6, `linesSent=${e.linesSent}`);
 }
 {
   // F modal riêng: G0 F không đổi tốc độ G1 → G1 dùng DEFAULT_FEED 25 mm/s
@@ -113,11 +113,11 @@ console.log("— File .gcode có sẵn");
     ["STOP trong file", "G0 X20 Y20\nSTOP\n", /STOP nằm trong file/],
     ["M3 S1000", "M3 S1000\n", /M3\/M5/],
     ["dòng Z đứng một mình", "Z5\n", /GÓC SERVO/],
-    ["dòng > 96 ký tự", "G1 X20 Y20 (" + "x".repeat(100) + ")\n", /Pico chỉ giữ 96/],
+    ["dòng > 96 ký tự", "G1 X20 Y20 (" + "x".repeat(100) + ")\n", /firmware chỉ giữ 96/],
     ["G0 ngoài vùng", "G0 X5 Y5\n", /ngoài vùng/],
     // X330 nằm trong vùng 10..340; +20 theo G91 → X350 ra ngoài
     ["G91 tương đối ra ngoài vùng", "G0 X330 Y20\nG91\nG0 X20 Y0\nG90\n", /Dòng 3: điểm G0 X350/],
-    ["vượt ngưỡng SPIFFS", "G0 X20 Y20\n".repeat(20), /vượt ngưỡng/, { maxFileKB: 0.1 }],
+    ["vượt ngưỡng bộ nhớ job", "G0 X20 Y20\n".repeat(20), /vượt ngưỡng/, { maxFileKB: 0.1 }],
   ];
   for (const [name, text, re, extra] of bad) {
     const r = C.analyzeGcode(text, Object.assign({}, D, extra || {}));
@@ -143,7 +143,7 @@ const neg = [
   ["hạ bút sai dạng (G0 Z0)", "G0 Z0\nG0 Z1\n", /hạ bút phải là/],
   ["lệnh lạ (G28 trong file)", "G28\n", /không thuộc tập lệnh/],
   ["cuối file bút vẫn hạ", "G0 X20 Y20\nG1 Z0\nG1 X30 Y30\n", /bút vẫn đang hạ/],
-  ["file vượt ngưỡng SPIFFS", "; " + "a".repeat(80) + "\n", /vượt ngưỡng/, { maxFileKB: 0.05 }],
+  ["file vượt ngưỡng bộ nhớ job", "; " + "a".repeat(80) + "\n", /vượt ngưỡng/, { maxFileKB: 0.05 }],
 ];
 for (const [name, text, re, extra] of neg) {
   const v = C.validateGcode(text, Object.assign({}, D, extra || {}));

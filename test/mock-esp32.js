@@ -1,6 +1,6 @@
 /* ESP32 giả lập để test giao tiếp web (không cần phần cứng).
    node test/mock-esp32.js [cổng=8081] [file .ino để lấy web nhúng]
-   - POST /gcode  → 200 | 409 (busy)            (giống esp32_plotter.ino)
+   - POST /gcode  → 200 | 409 (busy)            (giống esp32s3_plotter.ino)
    - POST /cmd    → 200 | 409 (busy)            (theo bản vá: lệnh bị bỏ → 409)
    - POST /stop   → 200 | lỗi (stopFail: 500, stopHang: không trả lời)
    - GET  /       → trang web nhúng lấy từ chuỗi UI trong file .ino
@@ -13,7 +13,7 @@ const fs = require("fs");
 const path = require("path");
 
 const PORT = +(process.argv[2] || 8081);
-const INO = process.argv[3] || path.join(__dirname, "..", "esp32_plotter", "esp32_plotter.ino");
+const INO = process.argv[3] || path.join(__dirname, "..", "esp32s3_plotter", "esp32s3_plotter.ino");
 const state = { busy: false, stopFail: false, stopHang: false };
 const received = [];
 

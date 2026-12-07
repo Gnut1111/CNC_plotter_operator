@@ -10,7 +10,7 @@ const path = require("path");
 const os = require("os");
 
 const ROOT = path.join(__dirname, "..");
-const INO = process.argv[2] || path.join(ROOT, "esp32_plotter", "esp32_plotter.ino");
+const INO = process.argv[2] || path.join(ROOT, "esp32s3_plotter", "esp32s3_plotter.ino");
 const CHROME = process.env.CHROME || "C:/Program Files/Google/Chrome/Application/chrome.exe";
 const OUT = path.join(__dirname, "output");
 const WEB = "http://127.0.0.1:5174", ESP = "http://127.0.0.1:8081";

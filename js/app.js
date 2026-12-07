@@ -1,6 +1,6 @@
 /* ================================================================
    Giao diện: nạp ảnh → chạy PlotCore → vẽ xem trước → gửi ESP32
-   ESP32 API (esp32_plotter.ino):
+   ESP32 API (esp32s3_plotter.ino):
      POST /gcode  (text/plain, toàn bộ file)  → 200 ok | 409 busy | 400 empty
      POST /cmd    (text/plain, lệnh đơn/đa dòng)
      POST /stop
@@ -10,7 +10,7 @@
   "use strict";
   const C = window.PlotCore;
   const $ = (id) => document.getElementById(id);
-  const STORE_KEY = "imgToGcode.settings.v3"; // v3: khung 350×350, vùng vẽ 10..340 (bỏ cấu hình 400/380 đã lưu)
+  const STORE_KEY = "imgToGcode.settings.v4"; // v4: firmware ESP32-S3 (trễ mỗi dòng 0.1 ms, file tối đa 4000 KB) — bỏ cấu hình cũ đã lưu
   const pipe = C.createPipeline();
 
   let result = null;        // kết quả pipeline gần nhất
@@ -438,7 +438,7 @@
       ["Thời gian ước tính", fmtTime(st.timeSec),
         `chạy ${fmtTime(st.moveSec)} · bút ${fmtTime(st.penSec)} · truyền ${fmtTime(st.commSec)}`],
       ["Kích thước bản vẽ", `${p.drawW.toFixed(1)}×${p.drawH.toFixed(1)}`, "mm"],
-      ["Dung lượng", `${(st.bytes / 1000).toFixed(1)} KB`, `${st.linesSent} dòng gửi Pico (gồm G28)`],
+      ["Dung lượng", `${(st.bytes / 1000).toFixed(1)} KB`, `${st.linesSent} dòng chạy (gồm G28)`],
     ];
     el.innerHTML = items.map(([k, v, s]) =>
       `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join("");
@@ -527,7 +527,7 @@
     });
   }
 
-  const CMD_MAX_BYTES = 191; // CmdJob.line[192] trong esp32_plotter.ino
+  const CMD_MAX_BYTES = 191; // CmdJob.line[192] trong esp32s3_plotter.ino
 
   /** Gửi /cmd. 409 = ESP32 bỏ lệnh vì máy đang bận (firmware có bản vá 409). */
   async function sendCmd(cmd, label, showReply) {
@@ -632,7 +632,7 @@
     btn.disabled = false;
     if (r.ok) log("ESP32 đã nhận file, bắt đầu vẽ", "ok");
     else if (r.status === 409) log("Máy đang chạy job khác (409) — chờ xong hoặc bấm STOP", "err");
-    else if (r.status === 507) log("SPIFFS không đủ chỗ (507) — file đã bị hủy, máy không chạy", "err");
+    else if (r.status === 507) log("File lớn hơn bộ nhớ job của ESP32-S3 (507) — máy không chạy. Kiểm tra đã bật PSRAM (OPI) khi nạp firmware", "err");
     else if (r.status) log(`Lỗi ${r.status}: ${r.text}`, "err");
     else log(NET_HINT, "err");
   });
@@ -662,7 +662,7 @@
   $("btnMotorsOff").addEventListener("click", async () => {
     const r = await sendCmd("M18", "Tắt motor (M18)");
     if (r.ok) log("Motor đã thả — vị trí không còn tin được. Đẩy bút về gốc, gửi M17 (ô lệnh trực tiếp) để bật lại motor, rồi bấm Set Zero. " +
-      "Pico KHÔNG tự bật motor khi jog/vẽ.", "warn");
+      "Firmware KHÔNG tự bật motor khi jog/vẽ.", "warn");
   });
 
   /* ---------------- Lệnh trực tiếp (/cmd) ---------------- */
@@ -685,7 +685,7 @@
       const [dx, dy] = b.dataset.jog.split(",").map(Number);
       const step = +$("jogStep").value;
       const f = Math.round(Math.min(readOpt().travelFeed, 4800));
-      // Cùng dạng với UI gốc trong esp32_plotter.ino: "G91 G1 X.. Y.. F..\nG90"
+      // Cùng dạng với UI gốc trong esp32s3_plotter.ino: "G91 G1 X.. Y.. F..\nG90"
       const jx = (dx * step).toFixed(3), jy = (dy * step).toFixed(3);
       sendCmd(`G91 G1 X${jx} Y${jy} F${f}\nG90`, `Jog X${jx} Y${jy}`);
     });

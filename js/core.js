@@ -1,5 +1,5 @@
 /* ================================================================
-   PlotCore — chuyển ảnh đường nét sang G-code cho máy vẽ ESP32 + Pico
+   PlotCore — chuyển ảnh đường nét sang G-code cho máy vẽ ESP32-S3
    ----------------------------------------------------------------
    JS thuần, không phụ thuộc DOM: chạy được trong trình duyệt
    (window.PlotCore) và trong Node (module.exports) để test.
@@ -16,7 +16,7 @@
 
   /* ----------------------------------------------------------------
      Hằng số lấy từ firmware — CHUẨN DUY NHẤT
-     pico_cnc/pico_cnc.ino, esp32_plotter/esp32_plotter.ino
+     esp32s3_plotter/esp32s3_plotter.ino
      ---------------------------------------------------------------- */
   const FW = {
     stepsPerMmX: 80,      // STEPS_PER_MM_X
@@ -31,7 +31,7 @@
     zAngleDown: 105,      // Z_ANGLE_DOWN
     zSlewMsPerDeg: 8,     // Z_SLEW_DELAY_MS
     zSettleMs: 120,       // Z_SETTLE_MS
-    maxLineLen: 96,       // MAX_LINE_LEN (Pico cắt bỏ ký tự thừa)
+    maxLineLen: 96,       // MAX_LINE_LEN (firmware cắt bỏ ký tự thừa)
     endOfJob: "G28",      // gcodeTask (ESP32) tự gửi sau khi hết file (nếu không STOP)
   };
   /** Thời gian 1 lần đổi trạng thái bút: (|DOWN−UP| − 1)·slew + settle.
@@ -72,8 +72,8 @@
     travelFeed: 4800,     // mm/min — G0 F (modal riêng của G0: rapidRate)
     maxFeed: FW.maxSpeedMmS * 60,
     penTimeMs: PEN_MOVE_MS,
-    lineOverheadMs: 8,    // trễ mỗi dòng ESP32↔Pico (UART + chờ "ok") — ước lượng
-    maxFileKB: 1000,      // chặn gửi nếu vượt (SPIFFS)
+    lineOverheadMs: 0.1,  // trễ mỗi dòng: core 0 xếp sẵn dòng cho core 1 (không còn UART/chờ "ok") — ước lượng
+    maxFileKB: 4000,      // chặn gửi nếu vượt (bộ nhớ job trong PSRAM: JOB_MAX_PSRAM = 4 MB)
     homeX: 0, homeY: 0,   // vị trí bút khi bắt đầu job & sau G28
   };
 
@@ -925,8 +925,8 @@
     const m = /^\s*[-+]?(\d+\.?\d*|\.\d+)/.exec(s);
     return m ? parseFloat(m[0]) : 0;
   }
-  /** hasParm/parseParm của Pico: khóa ở đầu dòng hoặc ngay sau dấu cách/tab. */
-  function picoParm(line, key) {
+  /** hasParm/parseParm của firmware: khóa ở đầu dòng hoặc ngay sau dấu cách/tab. */
+  function fwParm(line, key) {
     for (let i = 0; i < line.length; i++) {
       if (line[i] === key && (i === 0 || line[i - 1] === " " || line[i - 1] === "\t"))
         return toFloatArduino(line.substring(i + 1));
@@ -935,7 +935,7 @@
   }
 
   /**
-   * Thời gian (µs) của moveTo() trong pico_cnc.ino cho N bước trục chính:
+   * Thời gian (µs) của moveTo() trong esp32s3_plotter.ino cho N bước trục chính:
    *   dMin = 1e6/(v·maxSPMM), dMax = 4·dMin
    *   accelSteps = constrain(v²/(2a)·maxSPMM, 1, N/2)
    *   ratio tuyến tính theo số bước, kẹp ≥ 0.15; mỗi bước = STEP_PULSE_US + d
@@ -959,9 +959,9 @@
   }
 
   /**
-   * Chạy "khô" G-code theo đúng cách ESP32 + Pico xử lý:
+   * Chạy "khô" G-code theo đúng cách firmware ESP32-S3 xử lý:
    *  - ESP32 bỏ dòng trống/";"/"(", cắt comment ";", gửi từng dòng, chờ "ok"
-   *  - Pico: G90/G91/G20/G21/G94 modal; F của G0 → rapidRate, F khác → feedRate
+   *  - firmware: G90/G91/G20/G21/G94 modal; F của G0 → rapidRate, F khác → feedRate
    *  - Tọa độ → bước bằng (long)(mm·steps/mm) (cắt phần lẻ)
    *  - Z>0 → góc UP, Z≤0 → DOWN; chỉ tốn thời gian khi góc thực sự đổi
    *  - Hết file (không STOP): ESP32 gửi thêm G28 → nhấc bút, về (0,0) bằng rapidRate
@@ -973,7 +973,7 @@
     };
     let abs = true, mm = true;
     let feed = FW.defaultFeedMmS, rapid = FW.defaultRapidMmS;
-    let sx = 0, sy = 0; // vị trí theo bước (Pico khởi động ở 0,0)
+    let sx = 0, sy = 0; // vị trí theo bước (firmware khởi động ở 0,0)
     let angle = FW.zAngleUp;
     const run = (raw, isHomeReturn) => {
       let line = raw.trim();
@@ -992,7 +992,7 @@
       }).join(" ");
       if (!line) return;
       const isRapid = line.startsWith("G00") || line.startsWith("G0 ") || line === "G0";
-      const px = picoParm(line, "X"), py = picoParm(line, "Y"), pz = picoParm(line, "Z"), pf = picoParm(line, "F");
+      const px = fwParm(line, "X"), py = fwParm(line, "Y"), pz = fwParm(line, "Z"), pf = fwParm(line, "F");
       const uf = mm ? 1 : 25.4;
       if (!isNaN(pf)) {
         const v = arduinoConstrain(pf / 60 * uf, 0.1, FW.maxSpeedMmS);
@@ -1035,14 +1035,14 @@
 
   /**
    * Phân tích file G-code BẤT KỲ (file có sẵn, không do web sinh) theo đúng cách
-   * ESP32 + Pico xử lý từng dòng. Trả về lỗi/cảnh báo có số dòng, nét để xem trước
+   * firmware ESP32-S3 xử lý từng dòng. Trả về lỗi/cảnh báo có số dòng, nét để xem trước
    * và thống kê thời gian (cùng mô hình với estimateJob, có thêm cung G2/G3, G4).
    *
    * Lỗi (chặn gửi): dòng > 96 ký tự, dòng Z đứng một mình, M3/M5, STOP trong file,
-   *   thiếu dấu cách (G1X10 — Pico không đọc được tham số), dòng tọa độ không có G
-   *   (Pico không có G1 modal → bỏ qua dòng), nhiều lệnh/dòng, G2/G3 dạng R,
-   *   điểm (cả G0 và điểm trên cung) ngoài vùng vẽ, file vượt ngưỡng SPIFFS.
-   * Cảnh báo: lệnh Pico bỏ qua, F > 4800 (bị kẹp), G0 khi bút hạ, G92/M18/RELEASE trong file.
+   *   thiếu dấu cách (G1X10 — firmware không đọc được tham số), dòng tọa độ không có G
+   *   (firmware không có G1 modal → bỏ qua dòng), nhiều lệnh/dòng, G2/G3 dạng R,
+   *   điểm (cả G0 và điểm trên cung) ngoài vùng vẽ, file vượt ngưỡng bộ nhớ job.
+   * Cảnh báo: lệnh firmware bỏ qua, F > 4800 (bị kẹp), G0 khi bút hạ, G92/M18/RELEASE trong file.
    */
   function analyzeGcode(text, userOpt) {
     const opt = Object.assign({}, DEFAULTS, userOpt);
@@ -1096,7 +1096,7 @@
       addLen(Math.hypot(dx / FW.stepsPerMmX, dy / FW.stepsPerMmY), isHome);
       if (cur) cur.push(posMm());
     };
-    /** arcInterpolate() của Pico: tâm = vị trí + (I,J), chia đoạn theo ARC_TOLERANCE 0.05 mm. */
+    /** arcInterpolate() của firmware: tâm = vị trí + (I,J), chia đoạn theo ARC_TOLERANCE 0.05 mm. */
     const arc = (ln, I, J, tx, ty, cw, reqSpd, check) => {
       const [curX, curY] = posMm();
       const cx = curX + I, cy = curY + J, r = Math.hypot(I, J);
@@ -1125,7 +1125,7 @@
 
     const lines = text.split("\n");
     const runLine = (raw, ln, isEnd) => {
-      // ---- ESP32 (gcodeTask + sendLineToPico)
+      // ---- core 0 (gcodeTask + queueLine)
       let line = raw.trim();
       if (!line || line[0] === ";" || line[0] === "(") return;
       const sc = line.indexOf(";");
@@ -1134,10 +1134,10 @@
       st.linesSent++;
       st.commMs += opt.lineOverheadMs;
       const check = !isEnd;
-      if (check && line.length > FW.maxLineLen) err(ln, `dài ${line.length} ký tự — Pico chỉ giữ ${FW.maxLineLen} ký tự đầu`);
-      // ---- Pico loop(): lệnh đặc biệt so khớp nguyên dòng
+      if (check && line.length > FW.maxLineLen) err(ln, `dài ${line.length} ký tự — firmware chỉ giữ ${FW.maxLineLen} ký tự đầu`);
+      // ---- executeLine(): lệnh đặc biệt so khớp nguyên dòng
       const U = line.toUpperCase();
-      if (U === "STOP") { err(ln, "STOP nằm trong file — Pico sẽ dừng và xóa bộ đệm"); return; }
+      if (U === "STOP") { err(ln, "STOP nằm trong file — firmware sẽ dừng và xóa bộ đệm"); return; }
       if (U === "PENUP") { setAngle(FW.zAngleUp); return; }
       if (U === "PENDOWN") { setAngle(FW.zAngleDown); return; }
       if (U === "STATUS") return;
@@ -1157,24 +1157,24 @@
       }).join(" ");
       if (!L) return;
       if (check) {
-        if (/^Z/.test(L)) { err(ln, `"${raw.trim()}" — dòng Z đứng một mình, Pico hiểu là GÓC SERVO`); return; }
+        if (/^Z/.test(L)) { err(ln, `"${raw.trim()}" — dòng Z đứng một mình, firmware hiểu là GÓC SERVO`); return; }
         if (/^M0*[35](\s|$)/.test(L)) { err(ln, `"${raw.trim()}" — M3/M5 bật/tắt chân spindle, không dùng cho bút`); return; }
-        if (/[0-9.][A-Z]/.test(L)) { err(ln, `"${raw.trim()}" — thiếu dấu cách giữa các từ, Pico không đọc được tham số`); return; }
-        if (/^[XYIJF]/.test(L)) { err(ln, `"${raw.trim()}" — không có lệnh G (Pico không nhớ G1/G0 modal) → bị bỏ qua`); return; }
-        if (/^N\d+/.test(L)) { err(ln, `"${raw.trim()}" — số thứ tự dòng N… làm Pico bỏ qua cả dòng`); return; }
+        if (/[0-9.][A-Z]/.test(L)) { err(ln, `"${raw.trim()}" — thiếu dấu cách giữa các từ, firmware không đọc được tham số`); return; }
+        if (/^[XYIJF]/.test(L)) { err(ln, `"${raw.trim()}" — không có lệnh G (firmware không nhớ G1/G0 modal) → bị bỏ qua`); return; }
+        if (/^N\d+/.test(L)) { err(ln, `"${raw.trim()}" — số thứ tự dòng N… làm firmware bỏ qua cả dòng`); return; }
         const words = L.match(/(^|\s)[GM]\d+/g) || [];
-        if (words.length > 1) { err(ln, `"${raw.trim()}" — nhiều lệnh trên 1 dòng, Pico chỉ chạy lệnh đầu`); return; }
+        if (words.length > 1) { err(ln, `"${raw.trim()}" — nhiều lệnh trên 1 dòng, firmware chỉ chạy lệnh đầu`); return; }
       }
       const isRapid = L.startsWith("G00") || L.startsWith("G0 ") || L === "G0";
       const isG1 = L.startsWith("G01") || L.startsWith("G1 ") || L === "G1";
       const isG2 = L.startsWith("G02") || L.startsWith("G2 ") || L.startsWith("G2\t");
       const isG3 = L.startsWith("G03") || L.startsWith("G3 ") || L.startsWith("G3\t");
-      const px = picoParm(L, "X"), py = picoParm(L, "Y"), pz = picoParm(L, "Z");
-      const pi = picoParm(L, "I"), pj = picoParm(L, "J"), pf = picoParm(L, "F");
+      const px = fwParm(L, "X"), py = fwParm(L, "Y"), pz = fwParm(L, "Z");
+      const pi = fwParm(L, "I"), pj = fwParm(L, "J"), pf = fwParm(L, "F");
       const uf = mm ? 1 : 25.4;
       if (!isNaN(pf)) {
         if (check && pf * uf > FW.maxSpeedMmS * 60 && !fWarned) {
-          warn(ln, `F${pf} vượt ${FW.maxSpeedMmS * 60} mm/min — Pico kẹp ở ${FW.maxSpeedMmS} mm/s`); fWarned = true;
+          warn(ln, `F${pf} vượt ${FW.maxSpeedMmS * 60} mm/min — firmware kẹp ở ${FW.maxSpeedMmS} mm/s`); fWarned = true;
         }
         const v = arduinoConstrain(pf / 60 * uf, 0.1, FW.maxSpeedMmS);
         if (isRapid) rapid = v; else feed = v;
@@ -1186,7 +1186,7 @@
       const hasXY = !isNaN(px) || !isNaN(py);
       if (isG2 || isG3) {
         if (check && isNaN(pi) && isNaN(pj)) {
-          err(ln, `"${raw.trim()}" — cung dạng R không được hỗ trợ (Pico chỉ hiểu I/J)`); return;
+          err(ln, `"${raw.trim()}" — cung dạng R không được hỗ trợ (firmware chỉ hiểu I/J)`); return;
         }
         if (check) checkPt(ln, tx, ty, "điểm cuối cung");
         arc(ln, isNaN(pi) ? 0 : pi * uf, isNaN(pj) ? 0 : pj * uf, tx, ty, isG2, feed, check);
@@ -1207,7 +1207,7 @@
         if (!isNaN(px)) sx = Math.trunc(px * uf * FW.stepsPerMmX);
         if (!isNaN(py)) sy = Math.trunc(py * uf * FW.stepsPerMmY);
       } else if (L.startsWith("G04") || L.startsWith("G4 ")) {
-        const p = picoParm(L, "P");
+        const p = fwParm(L, "P");
         st.dwellMs += isNaN(p) ? 0 : p;
       } else if (L.startsWith("M114") || L.startsWith("M17")) {
         // không đổi trạng thái
@@ -1216,20 +1216,20 @@
       } else if (L.startsWith("M30") || L.startsWith("M2 ") || L === "M2") {
         setAngle(FW.zAngleUp);
       } else if (check && !/^Z/.test(L)) {
-        warn(ln, `"${raw.trim()}" — Pico không hỗ trợ, bỏ qua`);
+        warn(ln, `"${raw.trim()}" — firmware không hỗ trợ, bỏ qua`);
       }
     };
     lines.forEach((raw, i) => runLine(raw, i + 1, false));
     runLine(FW.endOfJob, lines.length + 1, true); // ESP32 tự gửi G28 khi hết file
     if (cur && cur.length > 1) strokes.push(cur);
     if (text.length > opt.maxFileKB * 1000)
-      errors.unshift(`File ${(text.length / 1000).toFixed(0)} KB vượt ngưỡng an toàn ${opt.maxFileKB} KB (SPIFFS) — chặn gửi`);
+      errors.unshift(`File ${(text.length / 1000).toFixed(0)} KB vượt ngưỡng an toàn ${opt.maxFileKB} KB (PSRAM) — chặn gửi`);
     st.timeSec = st.moveUs / 1e6 + st.penMs / 1000 + st.commMs / 1000 + st.dwellMs / 1000;
     return { ok: errors.length === 0, errors, warnings, outside, strokes, est: st, lines: lines.length };
   }
 
   /**
-   * Sinh G-code CHỈ gồm các lệnh mà parser Pico hiểu:
+   * Sinh G-code CHỈ gồm các lệnh mà parser firmware hiểu:
    *   G21 G90           — modal (applyModalWords)
    *   G0 Z1 / G1 Z0     — nhấc / hạ bút (Z_MAP_MODE 0)
    *   G0 F.. / G1 F..   — đặt rapidRate / feedRate một lần (F modal riêng cho G0 và G1)
@@ -1261,7 +1261,7 @@
     const est = estimateJob(setup.concat(body).join("\n"), opt);
     const mmss = (t) => `${Math.floor(t / 60)} min ${Math.round(t % 60)} s`;
     const header = [
-      "; Image to G-code - May ve IoT (ESP32 + Pico)",
+      "; Image to G-code - May ve IoT (ESP32-S3)",
       `; Che do: ${info.label || (opt.mode === "contour" ? "duong vien" : "duong tam")}`,
       `; Ban ve: ${fmt(info.drawW)} x ${fmt(info.drawH)} mm, goc X${fmt(info.ox)} Y${fmt(info.oy)}`,
       `; Vung ve: X${fmt(opt.areaX)}..${fmt(opt.areaX + opt.areaW)} Y${fmt(opt.areaY)}..${fmt(opt.areaY + opt.areaH)}`,
@@ -1346,7 +1346,7 @@
     let x = opt.homeX, y = opt.homeY;
     const maxF = FW.maxSpeedMmS * 60;
     const NUM = "(\\d+(?:\\.\\d{1,3})?)";
-    // Tập lệnh web được phép sinh — mỗi mẫu là 1 lệnh mà parser Pico xử lý đúng ý
+    // Tập lệnh web được phép sinh — mỗi mẫu là 1 lệnh mà parser firmware xử lý đúng ý
     const RE_MODAL = /^(G21|G90)( (G21|G90))*$/;
     const RE_PEN = new RegExp(`^G([01]) Z(-?${NUM})$`);
     const RE_FEED = new RegExp(`^G([01]) F${NUM}$`);
@@ -1355,12 +1355,12 @@
     const push = (arr, msg) => { if (arr.length < 50) arr.push(msg); };
     lines.forEach((raw, i) => {
       const ln = i + 1;
-      if (raw.length > MAX_LINE_LEN) push(errors, `Dòng ${ln}: dài ${raw.length} ký tự (> ${MAX_LINE_LEN}, Pico cắt bỏ phần thừa)`);
+      if (raw.length > MAX_LINE_LEN) push(errors, `Dòng ${ln}: dài ${raw.length} ký tự (> ${MAX_LINE_LEN}, firmware cắt bỏ phần thừa)`);
       const code = raw.replace(/;.*$/, "").trim().toUpperCase();
       if (!code) return;
       // Lỗi cụ thể, dễ hiểu
-      if (/^Z/.test(code)) { push(errors, `Dòng ${ln}: dòng Z đứng một mình "${raw}" (Pico hiểu là góc servo)`); return; }
-      if (/(^|\s)M0*[35](\s|$|[A-Z])/.test(code)) { push(errors, `Dòng ${ln}: không được dùng M3/M5 (Pico bật chân spindle)`); return; }
+      if (/^Z/.test(code)) { push(errors, `Dòng ${ln}: dòng Z đứng một mình "${raw}" (firmware hiểu là góc servo)`); return; }
+      if (/(^|\s)M0*[35](\s|$|[A-Z])/.test(code)) { push(errors, `Dòng ${ln}: không được dùng M3/M5 (firmware bật chân spindle)`); return; }
       const words = code.match(/[GM]\d+(\.\d+)?/g) || [];
       const modalWords = words.filter((w) => /^G(20|21|90|91|94)$/.test(w));
       if (words.length - modalWords.length > 1) { push(errors, `Dòng ${ln}: nhiều hơn 1 lệnh "${raw}"`); return; }
@@ -1376,7 +1376,7 @@
         return;
       }
       if ((m = RE_FEED.exec(code))) {
-        if (parseFloat(m[2]) > maxF) push(errors, `Dòng ${ln}: F${m[2]} vượt ${maxF} mm/min (Pico kẹp ở ${FW.maxSpeedMmS} mm/s)`);
+        if (parseFloat(m[2]) > maxF) push(errors, `Dòng ${ln}: F${m[2]} vượt ${maxF} mm/min (firmware kẹp ở ${FW.maxSpeedMmS} mm/s)`);
         return;
       }
       if ((m = RE_MOVE.exec(code))) {
@@ -1394,7 +1394,7 @@
     });
     if (penDown) push(errors, "Cuối file bút vẫn đang hạ");
     if (text.length > opt.maxFileKB * 1000)
-      push(errors, `File ${(text.length / 1000).toFixed(0)} KB vượt ngưỡng an toàn ${opt.maxFileKB} KB (SPIFFS) — chặn gửi. ` +
+      push(errors, `File ${(text.length / 1000).toFixed(0)} KB vượt ngưỡng an toàn ${opt.maxFileKB} KB (PSRAM) — chặn gửi. ` +
         "Tăng dung sai RDP, giảm kích thước bản vẽ hoặc bỏ bớt chi tiết.");
     return { ok: errors.length === 0, errors, warnings, outside };
   }

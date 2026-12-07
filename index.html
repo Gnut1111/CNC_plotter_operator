@@ -10,7 +10,7 @@
   <header class="topbar">
     <div class="brand">
       <h1>Ảnh → G-code</h1>
-      <span class="sub">Máy vẽ ESP32 + Pico · ảnh đường nét</span>
+      <span class="sub">Máy vẽ ESP32-S3 · ảnh đường nét</span>
     </div>
     <div class="conn">
       <label class="inline">ESP32
@@ -97,10 +97,10 @@
         <label class="row">Feed chạy không <span class="unit-in"><input data-key="travelFeed" type="number" min="60" max="4800" step="100" value="4800" /> mm/min</span></label>
         <label class="row">Feed tối đa <span class="unit-in"><input data-key="maxFeed" type="number" min="60" max="4800" step="100" value="4800" /> mm/min</span></label>
         <label class="row">Nhấc/hạ bút <span class="unit-in"><input data-key="penTimeMs" type="number" min="0" step="1" value="552" /> ms</span></label>
-        <p class="hint">Theo pico_cnc.ino: (105−50−1)·8 ms + 120 ms settle = 552 ms.</p>
-        <label class="row">Trễ mỗi dòng <span class="unit-in"><input data-key="lineOverheadMs" type="number" min="0" step="1" value="8" /> ms</span></label>
-        <p class="hint">ESP32 gửi từng dòng và chờ "ok" từ Pico qua UART 115200. Ước lượng — hiệu chỉnh sau khi đo một job thật.</p>
-        <label class="row">Chặn gửi khi file vượt <span class="unit-in"><input data-key="maxFileKB" type="number" min="10" step="50" value="1000" /> KB</span></label>
+        <p class="hint">Theo esp32s3_plotter.ino: (105−50−1)·8 ms + 120 ms settle = 552 ms.</p>
+        <label class="row">Trễ mỗi dòng <span class="unit-in"><input data-key="lineOverheadMs" type="number" min="0" step="0.1" value="0.1" /> ms</span></label>
+        <p class="hint">Core 0 đọc job từ PSRAM và xếp sẵn tới 32 dòng cho core 1, không chờ "ok" như UART cũ, nên gần như bằng 0. Ước lượng — hiệu chỉnh sau khi đo một job thật.</p>
+        <label class="row">Chặn gửi khi file vượt <span class="unit-in"><input data-key="maxFileKB" type="number" min="10" step="50" value="4000" /> KB</span></label>
       </details>
       <button id="btnReset" class="btn ghost small">Khôi phục mặc định</button>
     </aside>
