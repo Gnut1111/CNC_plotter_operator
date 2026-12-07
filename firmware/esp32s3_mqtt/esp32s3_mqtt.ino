@@ -769,8 +769,10 @@ static bool mqttConnect() {
     mqtt.disconnect();
     return false;
   }
+  // cleanSession = true: broker xóa subscription mỗi lần máy rớt, nên subscribe nằm ở đây và
+  // chạy lại sau MỖI lần kết nối. subscribe() chỉ trả true khi SUBACK chấp nhận (không phải 0x80).
   mqttConnects++;
-  Serial.printf("[mqtt] da ket noi (lan %lu)\n", (unsigned long)mqttConnects);
+  Serial.printf("[mqtt] da ket noi + subscribe %s, %s OK (lan %lu)\n", tCmd, tFile, (unsigned long)mqttConnects);
   return true;
 }
 
