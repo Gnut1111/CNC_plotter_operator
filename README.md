@@ -39,7 +39,9 @@ Mở `http://127.0.0.1:3000` trên máy chạy server. Tài khoản mặc địn
 Máy có sẵn: `cnc-01` (token `cnc-01-token`, dành cho ESP32 thật) và `sim-01` (token `sim-01-token`, giả lập).
 Có thể chạy giả lập với mã `cnc-01` để làm máy thứ hai: `node sim.js --id cnc-01 --token cnc-01-token`.
 
-Phím tắt trong máy giả lập: `e` E-Stop · `l` chạm Limit · `o` rút Wi-Fi · `c` cắm lại · `q` thoát. Thêm `--corrupt` để làm hỏng gói file đầu tiên (TC07), `--speed 20` để vẽ chậm (test pause/resume).
+Phím tắt trong máy giả lập: `e` dừng tại máy (như gõ `STOP` qua USB lúc đang vẽ: phiên `FAILED`, máy `ERROR "STOPPED_LOCALLY"`, thoát bằng HOME) · `o` rút Wi-Fi · `c` cắm lại · `q` thoát. Thêm `--corrupt` để làm hỏng gói file đầu tiên (TC07), `--speed 20` để vẽ chậm (test pause/resume), `--home-ms` để đổi thời gian về gốc.
+
+Giả lập làm theo đúng firmware MQTT (`firmware/esp32s3_mqtt/`), kể cả `caps`, `CMD_REJECTED`, quét file trước `FILE_OK`. Máy chưa có E-Stop và công tắc hành trình, nên giả lập cũng không có (bản cũ có phím `l`). `tools/mqtt-trace.js` so chuỗi bản tin của giả lập với máy thật trên cùng một job, xem [README firmware MQTT](firmware/esp32s3_mqtt/README.md#so-với-giả-lập-toolsmqtt-tracejs).
 
 ### Triển khai cho nhóm
 
