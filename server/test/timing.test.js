@@ -28,6 +28,20 @@ for (const d of doc.drawings) {
   });
 }
 
+// Số đo lấy trên firmware HTTP (esp32s3_plotter: tự G28 cuối job, không chuẩn hóa dòng), còn server ước lượng
+// cho firmware MQTT. Số đo chỉ là bằng chứng cho mô hình MQTT nếu hai chế độ cho cùng thời gian trên các file này.
+test("bộ đo dùng được cho firmware MQTT: chế độ HTTP và MQTT chênh < 0,1 %", () => {
+  const FM = require("../../gcode-converter/js/firmware-model.js");
+  const { FW, model } = require("../src/firmware-model");
+  const http = FM.create({ ...FW, endOfJob: "G28" });
+  for (const d of doc.drawings) {
+    const gcode = fs.readFileSync(path.join(DIR, d.file), "utf8").replace(/\r\n/g, "\n");
+    const a = model.estimateJob(gcode, { jobMode: "mqtt" }).timeSec;
+    const b = http.estimateJob(gcode, { jobMode: "http" }).timeSec;
+    assert.ok(Math.abs(a - b) / a < 0.001, `${d.file}: MQTT ${a} s, HTTP ${b} s`);
+  }
+});
+
 test("bộ đo đủ 3 bản vẽ khác nhau", () => {
   assert.ok(new Set(doc.drawings.map((d) => d.file)).size >= 3);
 });
