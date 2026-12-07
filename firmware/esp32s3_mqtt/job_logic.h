@@ -30,7 +30,9 @@ struct JobLogicCfg {
   float areaXmm, areaYmm;         // vùng máy (soft limit)
   float arcTolerance;             // ARC_TOLERANCE
   int (*zToAngle)(float);         // zValueToAngle() của khối chuyển động
+  void (*tick)(void);             // gọi mỗi JL_TICK_LINES dòng khi duyệt cả file (firmware: nhường CPU); có thể null
 };
+#define JL_TICK_LINES 64
 
 /* Trạng thái chuẩn hóa theo job (newJobState() trong firmware-model.js). */
 struct JobNormState { bool rapidSet; bool feedSet; };
@@ -197,8 +199,53 @@ static inline bool jl_nextLine(const char* buf, size_t total, size_t* pos, char*
      OUT_OF_BOUNDS   : điểm đích (kể cả từng điểm trên cung G2/G3) ra ngoài [0, vùng máy]
    Vị trí tính bằng số bước như moveTo/arcInterpolate, bắt đầu từ vị trí hiện tại.
    G92 đổi gốc logic: giữ độ lệch để soft limit vẫn tính theo vị trí vật lý.
+     BAD_NUMBER      : tham số firmware đọc (X Y Z I J F S P) không phải số thập phân thường
+                       [+-]?(d+.d*|.d+), hoặc đọc ra float không hữu hạn (xem jl_wordNumberOk).
    ================================================================ */
-enum JlScanErr { JL_SCAN_OK = 0, JL_SCAN_G91 = 1, JL_SCAN_OOB = 2 };
+
+/* Firmware đọc tham số bằng (float)atof(phần sau khóa). atof nhận cả "nan", "inf", hex "0x10",
+   số mũ "1e2", khoảng trắng đầu ("X 5" → 5, "G1 X Y5" → X = 0) và bỏ rác sau số ("5abc" → 5).
+   NaN lọt qua MỌI phép so sánh khoảng (x > 350 và x < 0 đều false) rồi (long)(NaN × bước/mm)
+   là hành vi không xác định → có thể đâm vào khung (máy không có công tắc hành trình).
+   Nên bộ quét KHÔNG dựa vào so sánh khoảng: chỉ nhận số thập phân thường, và kiểm isfinite
+   (số thập phân quá dài như "1" + 40 số 0 vẫn ra inf khi ép về float). Dấu "+" được nhận. */
+static inline bool jl_plainNumber(const char* s) {
+  size_t i = 0, d1 = 0, d2 = 0;
+  if (s[i] == '+' || s[i] == '-') i++;
+  while (s[i] >= '0' && s[i] <= '9') { i++; d1++; }
+  if (s[i] == '.') { i++; while (s[i] >= '0' && s[i] <= '9') { i++; d2++; } }
+  return s[i] == '\0' && (d1 > 0 || d2 > 0);
+}
+static inline bool jl_isParamKey(char k) {
+  return k == 'X' || k == 'Y' || k == 'Z' || k == 'I' || k == 'J' || k == 'F' || k == 'S' || k == 'P';
+}
+/* Một từ (đã in hoa) mà firmware có thể đọc như tham số: hợp lệ nếu không phải từ tham số,
+   hoặc là khóa + số thập phân thường hữu hạn. */
+static inline bool jl_wordNumberOk(const char* w) {
+  if (!jl_isParamKey(w[0])) return true;
+  return jl_plainNumber(w + 1) && isfinite((float)atof(w + 1));
+}
+/* Dòng nguyên khối mà executeLine xử lý trước processGCode (không đọc tham số) */
+static inline bool jl_isExecWord(const char* s) {
+  return !strcmp(s, "PENUP") || !strcmp(s, "PENDOWN") || !strcmp(s, "STATUS") || !strcmp(s, "STOP")
+      || !strcmp(s, "HOLD") || !strcmp(s, "RELEASE");
+}
+/* Kiểm mọi từ tham số của một dòng như processGCode sẽ thấy (in hoa, bỏ cặp "(...)" đầu tiên). */
+static inline bool jl_lineNumbersOk(const char* line) {
+  char tmp[JL_LINE_MAX];
+  size_t n = strlen(line); if (n > JL_LINE_MAX - 1) n = JL_LINE_MAX - 1;
+  for (size_t i = 0; i < n; i++) { char ch = line[i]; tmp[i] = (ch >= 'a' && ch <= 'z') ? (char)(ch - 32) : ch; }
+  tmp[n] = '\0';
+  char* p1 = strchr(tmp, '('); char* p2 = strchr(tmp, ')');
+  if (p1 && p2 && p2 > p1) memmove(p1, p2 + 1, strlen(p2 + 1) + 1);
+  char W[JL_LINE_MAX]; jl_trimCopy(tmp, strlen(tmp), W, sizeof(W));
+  if (jl_isExecWord(W)) return true;
+  char* words[JL_MAX_WORDS];
+  int nw = jl_split(W, words, JL_MAX_WORDS);
+  for (int i = 0; i < nw; i++) if (!jl_wordNumberOk(words[i])) return false;
+  return true;
+}
+enum JlScanErr { JL_SCAN_OK = 0, JL_SCAN_G91 = 1, JL_SCAN_OOB = 2, JL_SCAN_BAD_NUMBER = 3 };
 struct JlScanResult { int err; int lineNo; float x, y; };
 
 static inline bool jl_inArea(long sx, long sy, const JobLogicCfg* c) {
@@ -223,9 +270,12 @@ static inline JlScanResult jl_scanJob(const char* buf, size_t total, long startX
   };
   while (jl_nextLine(buf, total, &pos, line, sizeof(line), &endPos)) {
     lineNo++;
+    if (c->tick && (lineNo % JL_TICK_LINES) == 0) c->tick();
+    if (!jl_lineNumbersOk(line)) { r.err = JL_SCAN_BAD_NUMBER; r.lineNo = lineNo; return r; }
     const char* q = jl_normalize(line, norm, sizeof(norm), &st, c, nullptr, nullptr);
     size_t n = strlen(q); if (n > (size_t)c->maxLineLen) n = (size_t)c->maxLineLen;   // queueLine
     if (!strcmp(q, "PENUP") || !strcmp(q, "PENDOWN")) continue;
+    if (!jl_lineNumbersOk(q)) { r.err = JL_SCAN_BAD_NUMBER; r.lineNo = lineNo; return r; }   // dòng đã chuẩn hóa
     // processGCode: trim, in hoa, cắt ';', bỏ cặp "(...)" đầu tiên, trim, từ modal
     char tmp[JL_LINE_MAX];
     jl_trimCopy(q, n, tmp, sizeof(tmp));
@@ -250,6 +300,11 @@ static inline JlScanResult jl_scanJob(const char* buf, size_t total, long startX
     float fy = jl_has(L, 'Y') ? jl_parm(L, 'Y') : NAN;
     float fi = jl_has(L, 'I') ? jl_parm(L, 'I') : 0.0f;
     float fj = jl_has(L, 'J') ? jl_parm(L, 'J') : 0.0f;
+    // phòng thủ thêm: giá trị sẽ dùng phải hữu hạn (đã kiểm ở trên, kiểm lại không tốn gì)
+    if ((!isnan(fx) && !isfinite(fx)) || (!isnan(fy) && !isfinite(fy)) || !isfinite(fi) || !isfinite(fj)
+        || (jl_has(L, 'X') && isnan(fx)) || (jl_has(L, 'Y') && isnan(fy))) {
+      r.err = JL_SCAN_BAD_NUMBER; r.lineNo = lineNo; return r;
+    }
     float uf = mm ? 1.0f : 25.4f;
     float curX = (float)px / c->stepsPerMmX, curY = (float)py / c->stepsPerMmY;
     float tx = isnan(fx) ? curX : fx * uf;
@@ -295,7 +350,13 @@ static inline JlScanResult jl_scanJob(const char* buf, size_t total, long startX
    rồi chọn số mm (float) sao cho moveTo tính lại đúng (long)(mm × bước/mm) == target.
    Trả false nếu không tìm được (không xảy ra trong vùng máy — có test dò mọi vị trí).
    ================================================================ */
-static inline long jl_jogTarget(long pos, float deltaMm, float spm) { return pos + lroundf(deltaMm * spm); }
+static inline bool jl_jogTarget(long pos, float deltaMm, float spm, long* target) {
+  if (!isfinite(deltaMm) || !isfinite(spm) || spm <= 0) return false;      // NaN/Inf: không so sánh khoảng được
+  float steps = deltaMm * spm;
+  if (!isfinite(steps) || fabsf(steps) > 1.0e7f) return false;             // lroundf ngoài miền long là không xác định
+  *target = pos + lroundf(steps);
+  return true;
+}
 
 static inline bool jl_stepsToMm(long target, float spm, float* mmOut) {
   float mm = (float)target / spm;
@@ -405,6 +466,17 @@ static inline bool jl_jsonU32(const char* s, size_t n, const char* key, uint32_t
   if (x > 0xFFFFFFFFull) return false;
   *out = (uint32_t)x;
   return true;
+}
+/* jobId của lệnh: số nguyên ≥ 1 vừa uint32. null, chuỗi ("12"), 0, số âm, số lẻ, thiếu → coi như KHÔNG có. */
+static inline bool jl_cmdJobId(const char* s, size_t n, uint32_t* out) {
+  return jl_jsonU32(s, n, "jobId", out) && *out > 0;
+}
+/* Quy tắc §3: lệnh gắn với phiên (START_JOB, PAUSE, RESUME, CANCEL) phải có jobId; PAUSE/RESUME/CANCEL
+   còn phải khớp phiên máy đang chạy (cur = 0: không có phiên). nullptr = hợp lệ, còn lại = lý do từ chối. */
+static inline const char* jl_jobIdProblem(bool has, uint32_t id, uint32_t cur, bool mustMatch) {
+  if (!has) return "MISSING_JOB_ID";
+  if (mustMatch && (cur == 0 || id != cur)) return "JOB_MISMATCH";
+  return nullptr;
 }
 static inline bool jl_jsonStrEq(const char* s, size_t n, const char* key, const char* want) {
   JlJsonVal v = jl_jsonGet(s, n, key);

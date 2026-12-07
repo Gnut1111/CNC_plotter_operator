@@ -742,6 +742,23 @@ static int    pausedAngle = Z_ANGLE_UP;
 
 static JobLogicCfg gJl;
 
+/* Duyệt cả file (quét trước FILE_OK, chạy lại bộ chuẩn hóa khi RESUME) là vòng lặp chặt trên core 0.
+   smTask ưu tiên 2 > mqttTask ưu tiên 1: không nhường thì mqttTask không chạy → không nhịp tim,
+   không trả lời keep-alive, và IDLE core 0 không chạy (task watchdog). jl_scanJob gọi hàm này mỗi
+   JL_TICK_LINES dòng; cứ 10 ms bận thì nhường 1 tick. */
+#define SCAN_YIELD_EVERY_MS 10
+static uint32_t gTickLast = 0;
+static volatile uint32_t gTickYields = 0;
+static volatile uint32_t hbCount = 0;          // số nhịp tim đã gửi (đo mục B)
+static void jlTick() {
+  uint32_t now = millis();
+  if (now - gTickLast >= SCAN_YIELD_EVERY_MS) {
+    vTaskDelay(1);
+    gTickLast = millis();
+    gTickYields = gTickYields + 1;
+  }
+}
+
 /* Đo nhịp tim (đọc từ Serial) */
 static uint32_t hbLastOk = 0, hbMaxGap = 0, hbMaxGapRunning = 0;
 static uint32_t mqttConnects = 0, evtDropped = 0;
@@ -911,7 +928,7 @@ void onMqttMessage(MQTTClient*, char topic[], char bytes[], int length) {
   if (c.type != 's') { Serial.println("[mqtt] cmd khong co truong \"cmd\", bo"); return; }
   size_t nl = c.n < sizeof(m.name) - 1 ? c.n : sizeof(m.name) - 1;
   memcpy(m.name, c.p, nl); m.name[nl] = '\0';
-  m.hasJobId = jl_jsonU32(bytes, length, "jobId", &m.jobId) && m.jobId > 0;
+  m.hasJobId = jl_cmdJobId(bytes, length, &m.jobId);
   if      (!strcmp(m.name, "START_JOB")) m.type = CTL_START_JOB;
   else if (!strcmp(m.name, "PAUSE"))     m.type = CTL_PAUSE;
   else if (!strcmp(m.name, "RESUME"))    m.type = CTL_RESUME;
@@ -943,16 +960,17 @@ static JobAct pollCtl(uint32_t jobId) {
   while (xQueueReceive(ctlQueue, &m, 0) == pdTRUE) {
     switch (m.type) {
       case CTL_PAUSE:
-        if (m.hasJobId && m.jobId == jobId) return ACT_PAUSE;
-        rejectCmd(m, "JOB_MISMATCH"); break;
       case CTL_CANCEL:
-        if (m.hasJobId && m.jobId == jobId) return ACT_CANCEL;
-        rejectCmd(m, "JOB_MISMATCH"); break;
-      case CTL_RESUME:
-        if (!(m.hasJobId && m.jobId == jobId)) rejectCmd(m, "JOB_MISMATCH");
-        break;                                    // đang vẽ rồi: bỏ qua
+      case CTL_RESUME: {
+        const char* why = jl_jobIdProblem(m.hasJobId, m.jobId, jobId, true);
+        if (why) { rejectCmd(m, why); break; }
+        if (m.type == CTL_PAUSE)  return ACT_PAUSE;
+        if (m.type == CTL_CANCEL) return ACT_CANCEL;
+        break;                                    // RESUME khi đang vẽ: bỏ qua
+      }
       case CTL_START_JOB:
-        if (m.hasJobId && m.jobId != jobId) emitRaw(ST_DRAWING, m.jobId, -1.0f, "FILE_ERROR", "BUSY (DRAWING)", false, false);
+        if (!m.hasJobId) rejectCmd(m, "MISSING_JOB_ID");
+        else if (m.jobId != jobId) emitRaw(ST_DRAWING, m.jobId, -1.0f, "FILE_ERROR", "BUSY (DRAWING)", false, false);
         break;                                    // trùng job đang vẽ: bản gửi lại, bỏ qua
       case CTL_RX_DONE: break;                    // cũ
       default: rejectCmd(m, "NOT_ALLOWED_IN_DRAWING"); break;
@@ -1065,8 +1083,11 @@ static void runJob(size_t startPos, int restoreAngle) {
   JobNormState st; jl_newJobState(&st);
   char line[JL_LINE_MAX], norm[JL_LINE_MAX];
   size_t pos = 0, endPos = 0;
-  while (pos < startPos && jl_nextLine(gJobBuf, total, &pos, line, sizeof(line), &endPos))
+  uint32_t replayed = 0;
+  while (pos < startPos && jl_nextLine(gJobBuf, total, &pos, line, sizeof(line), &endPos)) {
     jl_normalize(line, norm, sizeof(norm), &st, &gJl, nullptr, nullptr);
+    if (++replayed % JL_TICK_LINES == 0) jlTick();          // duyệt tới 4 MB: nhường CPU cho mqttTask
+  }
   pos = startPos;
 
   JobAct a = ACT_NONE;
@@ -1103,7 +1124,7 @@ static void runJob(size_t startPos, int restoreAngle) {
    SM TASK — ghim core 0
    ================================================================ */
 static void startJob(const CtlMsg& m) {
-  if (!m.hasJobId) { Serial.println("[sm] START_JOB thieu jobId, bo"); return; }
+  if (!m.hasJobId) { rejectCmd(m, "MISSING_JOB_ID"); return; }   // không gán được FILE_ERROR cho phiên nào
   smLock(); uint8_t s = smState; uint32_t cur = smJobId; smUnlock();
   if (cur == m.jobId && s != ST_IDLE) return;     // bản gửi lại của job đang nhận/vẽ
   if (s != ST_IDLE) {
@@ -1137,10 +1158,14 @@ static void rxDone(const CtlMsg& m) {
   if (len != size) err = "SIZE_MISMATCH";
   else if (crc != want) err = "FILE_CRC_MISMATCH";
   if (!err) {
-    uint32_t t0 = millis();
+    uint32_t t0 = millis(), y0 = gTickYields, hb0 = hbCount;
     JlScanResult r = jl_scanJob(gJobBuf, len, posX, posY, &gJl);
-    Serial.printf("[rx] quet file %lu ms\n", (unsigned long)(millis() - t0));
+    // Mục đo B: thời gian chạy khô, số lần nhường CPU, số nhịp tim đã gửi TRONG lúc quét
+    Serial.printf("[rx] quet %lu byte trong %lu ms, nhuong CPU %lu lan, nhip tim trong luc quet %lu\n",
+                  (unsigned long)len, (unsigned long)(millis() - t0), (unsigned long)(gTickYields - y0),
+                  (unsigned long)(hbCount - hb0));
     if (r.err == JL_SCAN_G91) { err = "G91_NOT_ALLOWED"; Serial.printf("[rx] G91 o dong job %d\n", r.lineNo); }
+    if (r.err == JL_SCAN_BAD_NUMBER) { err = "BAD_NUMBER"; Serial.printf("[rx] so khong hop le o dong job %d\n", r.lineNo); }
     if (r.err == JL_SCAN_OOB) {
       err = "OUT_OF_BOUNDS";
       Serial.printf("[rx] ngoai vung %dx%d mm o dong job %d: X%.3f Y%.3f\n",
@@ -1183,7 +1208,7 @@ static void doHome(const CtlMsg& m) {
 
 static void handleCtl(const CtlMsg& m) {
   smLock(); uint8_t s = smState; uint32_t cur = smJobId; smUnlock();
-  bool mine = m.hasJobId && cur && m.jobId == cur;
+  const char* why = jl_jobIdProblem(m.hasJobId, m.jobId, cur, true);   // dùng cho PAUSE/RESUME/CANCEL
   switch (m.type) {
     case CTL_START_JOB: startJob(m); break;
     case CTL_RX_DONE:   rxDone(m); break;
@@ -1192,16 +1217,16 @@ static void handleCtl(const CtlMsg& m) {
       else rejectCmd(m, "NOT_IDLE");
       break;
     case CTL_PAUSE:
-      if (!mine) rejectCmd(m, "JOB_MISMATCH");
+      if (why) rejectCmd(m, why);
       else if (s == ST_RECEIVING || s == ST_READY) { smLock(); smPauseReq = true; smUnlock(); Serial.println("[sm] PAUSE khi dang nhan: se dung o PAUSED"); }
       break;                                        // PAUSED rồi: bỏ qua
     case CTL_RESUME:
-      if (!mine) rejectCmd(m, "JOB_MISMATCH");
+      if (why) rejectCmd(m, why);
       else if (s == ST_RECEIVING || s == ST_READY) { smLock(); smPauseReq = false; smUnlock(); }
       else if (s == ST_PAUSED) runJob(resumePos, pausedAngle);
       break;
     case CTL_CANCEL:
-      if (!mine) rejectCmd(m, "JOB_MISMATCH");
+      if (why) rejectCmd(m, why);
       else if (s == ST_RECEIVING || s == ST_READY) { emitNow("CANCELLED", nullptr, false); toIdle(); }
       else if (s == ST_PAUSED) doCancel();
       break;
@@ -1209,8 +1234,48 @@ static void handleCtl(const CtlMsg& m) {
   }
 }
 
+#ifdef SELFTEST_SCAN_BYTES
+/* Bài tự kiểm (mục đo B), chỉ bật khi thêm "#define SELFTEST_SCAN_BYTES 4190000" vào secrets.h:
+   chờ kết nối MQTT, dựng job giả hợp lệ cỡ đó trong PSRAM (cùng dạng file của server), chạy khô
+   như trước FILE_OK, in thời gian + số lần nhường CPU + số nhịp tim gửi được TRONG lúc quét.
+   Máy giữ BUSY trong lúc tự kiểm; xong thì xóa bộ đệm. KHÔNG để cờ này khi chạy thật. */
+static void selftestScan() {
+  while (!gMqttUp) vTaskDelay(pdMS_TO_TICKS(200));
+  vTaskDelay(pdMS_TO_TICKS(6000));            // để có vài nhịp tim trước khi đo
+  if (!claimBusy()) { Serial.println("[selftest] may ban, bo qua"); return; }
+  size_t cap = (size_t)SELFTEST_SCAN_BYTES < gJobCap ? (size_t)SELFTEST_SCAN_BYTES : gJobCap;
+  size_t len = 0; uint32_t n = 0;
+  len += snprintf(gJobBuf + len, cap - len, "G21\nG90\nG0 Z5\n");
+  for (;;) {
+    char blk[1024]; size_t b = 0;
+    float x0 = (float)((n * 37) % 330 + 5), y0 = (float)((n * 53) % 330 + 5);
+    b += snprintf(blk + b, sizeof(blk) - b, "G0 X%.3f Y%.3f\nG1 Z0 F300\n", (double)x0, (double)y0);
+    for (int k = 1; k <= 20; k++)
+      b += snprintf(blk + b, sizeof(blk) - b, "G1 X%.3f Y%.3f F1800\n", (double)(x0 + k * 0.5f), (double)(y0 + (k % 7) * 0.7f));
+    b += snprintf(blk + b, sizeof(blk) - b, "G0 Z5\n");
+    if (len + b + 32 > cap) break;
+    memcpy(gJobBuf + len, blk, b); len += b; n++;
+    if ((n & 255) == 0) vTaskDelay(1);
+  }
+  len += snprintf(gJobBuf + len, cap - len, "G0 X0 Y0\nM2\n");
+  Serial.printf("[selftest] job gia %u byte, quet...\n", (unsigned)len);
+  uint32_t t0 = millis(), y0 = gTickYields, hb0 = hbCount, gap0 = hbMaxGap;
+  JlScanResult r = jl_scanJob(gJobBuf, len, posX, posY, &gJl);
+  uint32_t ms = millis() - t0;
+  vTaskDelay(pdMS_TO_TICKS(HEARTBEAT_MS + 500));   // để nhịp tim kế tiếp ghi khoảng hở
+  Serial.printf("[selftest] QUET %u byte: ket qua %d dong %d, %lu ms, nhuong CPU %lu lan, nhip tim trong luc quet %lu, hb_max %lu -> %lu ms\n",
+                (unsigned)len, r.err, r.lineNo, (unsigned long)ms, (unsigned long)(gTickYields - y0),
+                (unsigned long)(hbCount - hb0), (unsigned long)gap0, (unsigned long)hbMaxGap);
+  gJobLen = 0;
+  gRunning = false;
+}
+#endif
+
 void smTask(void*) {
   CtlMsg m;
+#ifdef SELFTEST_SCAN_BYTES
+  selftestScan();
+#endif
   for (;;) {
     if (xQueueReceive(ctlQueue, &m, pdMS_TO_TICKS(200)) == pdTRUE) handleCtl(m);
     smLock();
@@ -1282,6 +1347,7 @@ static void sendHeartbeat(uint32_t now) {
                     (unsigned long)gap, HB_GAP_WARN_MS);
   }
   hbLastOk = now;
+  hbCount = hbCount + 1;
 }
 
 /* ================================================================
@@ -1478,6 +1544,7 @@ void setup() {
   gJl.areaXmm = WORK_AREA_X_MM;          gJl.areaYmm = WORK_AREA_Y_MM;
   gJl.arcTolerance = ARC_TOLERANCE;
   gJl.zToAngle = zValueToAngle;
+  gJl.tick = jlTick;
 
   /* --- Soft-home lúc khởi động (không có công tắc hành trình): vị trí bật nguồn là (0,0),
          bút đã nâng → IDLE + READY kèm caps. Bản tin nằm trong hàng, gửi khi có kết nối. --- */

@@ -92,3 +92,17 @@ Bảng `huge_app` không có OTA. Firmware không dùng phân vùng SPIFFS vì j
    Bước này cần thiết vì `cleanSession = true` khiến broker xóa subscription mỗi lần máy rớt. Nếu máy không subscribe lại, nó vẫn gửi nhịp tim bình thường nhưng không nhận được lệnh nào. Dòng log `subscribe … OK` chỉ cho biết broker đã chấp nhận; bước này kiểm cả đường đi của lệnh.
 
    Cách gửi: trang Quản trị → Máy CNC → **Về gốc** (`POST /api/admin/machines/:id/home`). Server chỉ gửi HOME khi máy báo `IDLE` hoặc `ERROR`. Serial in thêm `[sm] -> {"state":"HOMING"…` rồi `{"state":"IDLE",…,"event":"READY"…`. Bút về (0,0) logic, nên hãy đưa bút ra khỏi gốc một đoạn ngắn trước (vd `G1 X20 Y20 F600` qua Serial) để thấy nó chạy về.
+8. **Đo chạy khô file 4 MB (mục đo B).** Thêm dòng `#define SELFTEST_SCAN_BYTES 4190000` vào `secrets.h`, nạp lại firmware. Khoảng 6 s sau khi nối MQTT, firmware tự dựng một job giả 4 MB trong PSRAM rồi chạy khô như trước `FILE_OK`. Serial in:
+
+   ```
+   [selftest] QUET 4189xxx byte: ket qua 0 dong 0, <ms> ms, nhuong CPU <n> lan, nhip tim trong luc quet <h>, hb_max <a> -> <b> ms
+   ```
+
+   Cần ghi lại ba số:
+   - `<ms>`: thời gian chạy khô;
+   - `<h>`: số nhịp tim gửi được **trong** lúc quét, phải xấp xỉ `<ms>` / 5000;
+   - `hb_max`: không được vượt 10 000 ms.
+
+   **Xóa dòng `SELFTEST_SCAN_BYTES` rồi nạp lại** trước khi chạy thật.
+
+   Mỗi lần nhận job thật, Serial cũng in `[rx] quet <byte> byte trong <ms> ms, nhuong CPU …, nhip tim trong luc quet …`.
