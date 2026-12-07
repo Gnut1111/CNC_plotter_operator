@@ -5,6 +5,8 @@ import { mountDrawingEditor } from "./edit-workspace.js";
 // Pixel2Plot Operator — web client (ES module thuần, chạy thẳng trên trình duyệt)
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
+// Trạng thái phiên được bấm Tạm dừng — giống PAUSABLE trong server/src/dispatcher.js (C3).
+const PAUSABLE = ["SENDING", "READY", "DRAWING"];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const machineLabel = (name) => {
   const clean = String(name || "").trim();
@@ -712,7 +714,7 @@ function renderActiveJobBar() {
   const btn = (act, label, cls = "") => `<button type="button" class="small ${cls}" data-quick-job="${current.id}" data-act="${act}">${label}</button>`;
   const canControl = liveConnected && trackingReady && !current.cancel_requested && (current.machine_online || current.status === "QUEUED");
   const actions = [
-    canControl && current.status === "DRAWING" && btn("pause", "Tạm dừng"),
+    canControl && PAUSABLE.includes(current.status) && btn("pause", "Tạm dừng"),
     canControl && current.status === "PAUSED" && btn("resume", "Tiếp tục"),
     !current.cancel_requested && (current.status === "QUEUED" || liveConnected && trackingReady)
       && !["COMPLETED", "CANCELLED", "FAILED"].includes(current.status) && btn("cancel", "Hủy", "danger"),
@@ -1478,7 +1480,7 @@ function jobNotice(job) {
 function jobRow(j) {
   const btn = (action, label, cls = "") => `<button class="small ${cls}" data-job="${j.id}" data-act="${action}" ${pendingJobActions.has(j.id) ? "disabled" : ""}>${label}</button>`;
   const actions = [
-    liveConnected && j.machine_online && !j.cancel_requested && j.status === "DRAWING" && btn("pause", "Tạm dừng"),
+    liveConnected && j.machine_online && !j.cancel_requested && PAUSABLE.includes(j.status) && btn("pause", "Tạm dừng"),
     liveConnected && j.machine_online && !j.cancel_requested && j.status === "PAUSED" && btn("resume", "Tiếp tục"),
     !j.cancel_requested && (liveConnected || j.status === "QUEUED") && !["COMPLETED", "CANCELLED", "FAILED"].includes(j.status) && btn("cancel", "Hủy", "danger"),
     `<button class="small ghost btn-detail" type="button" data-details="${j.id}">Chi tiết</button>`,

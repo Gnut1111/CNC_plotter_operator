@@ -42,7 +42,7 @@ Worker dùng giới hạn máy chủ 14,5 giây cho Nhanh và 44,5 giây cho Chi
 | POST | `/api/jobs` | `{drawingId, machineId}` → tạo phiên, vào hàng đợi FIFO của máy. 409 nếu G-code cũ không hợp cấu hình hoặc vượt vùng máy. |
 | GET | `/api/jobs` | Phiên của tôi (`?all=1` cho admin) |
 | GET | `/api/jobs/:id` | Chi tiết + lịch sử sự kiện |
-| POST | `/api/jobs/:id/pause` \| `resume` \| `cancel` | Điều khiển phiên (409 nếu trạng thái không hợp lệ) |
+| POST | `/api/jobs/:id/pause` \| `resume` \| `cancel` | Điều khiển phiên (409 nếu trạng thái không hợp lệ). `pause` nhận khi phiên `SENDING`, `READY` hoặc `DRAWING` (xem C3 trong `mqtt-protocol.md` §3); `resume` chỉ khi `PAUSED` |
 
 Trạng thái phiên: `QUEUED → SENDING → READY → DRAWING ⇄ PAUSED → COMPLETED | CANCELLED | FAILED`.
 

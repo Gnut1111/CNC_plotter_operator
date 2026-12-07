@@ -12,6 +12,7 @@ const { machineArea, validateGcode } = require("./machine-profile");
 
 const ACTIVE = ["SENDING", "READY", "DRAWING", "PAUSED"];
 const FINAL = ["COMPLETED", "CANCELLED", "FAILED"];
+const PAUSABLE = ["SENDING", "READY", "DRAWING"];
 const cancelAttempts = new Map();
 const transferStarted = new Map();
 
@@ -194,7 +195,8 @@ async function control(jobId, action) {
   if (job.cancel_requested) throw httpError(409, "Đang chờ máy xác nhận dừng");
   if (!m.online) throw httpError(409, "Máy đang mất kết nối");
   if (action === "pause") {
-    if (job.status !== "DRAWING") throw httpError(409, "Chỉ tạm dừng được phiên đang vẽ");
+    // C3 (docs/mqtt-protocol.md §3): PAUSE lúc máy đang nhận file → máy nhận nốt, FILE_OK, rồi PAUSED.
+    if (!PAUSABLE.includes(job.status)) throw httpError(409, "Chỉ tạm dừng được phiên đang gửi, sẵn sàng hoặc đang vẽ");
     await publish(topics.cmd(job.machine_id), { cmd: "PAUSE", jobId });
     logEvent(jobId, "CMD_PAUSE");
     return getJob(jobId);
