@@ -31,6 +31,11 @@
     zAngleDown: 105,      // Z_ANGLE_DOWN
     zSlewMsPerDeg: 8,     // Z_SLEW_DELAY_MS
     zSettleMs: 120,       // Z_SETTLE_MS
+    zAngleMin: 50,        // Z_ANGLE_MIN  (zServoMoveTo kẹp góc vào [MIN..MAX])
+    zAngleMax: 105,       // Z_ANGLE_MAX
+    zMapMode: 0,          // Z_MAP_MODE   (zValueToAngle: 0 = ngưỡng Z>0, 1 = tuyến tính)
+    zLinearMin: 0,        // Z_LINEAR_MIN
+    zLinearMax: 1,        // Z_LINEAR_MAX
     maxLineLen: 96,       // MAX_LINE_LEN (firmware cắt bỏ ký tự thừa)
     endOfJob: "G28",      // gcodeTask (ESP32) tự gửi sau khi hết file (nếu không STOP)
   };
@@ -1080,7 +1085,7 @@
       const [curX, curY] = posMm();
       const tx = isNaN(px) ? curX : abs ? px * uf : curX + px * uf;
       const ty = isNaN(py) ? curY : abs ? py * uf : curY + py * uf;
-      if (!isNaN(pz)) setAngle(pz > 0 ? FW.zAngleUp : FW.zAngleDown);
+      if (!isNaN(pz)) setAngle(fwModel.zValueToAngle(pz));
       const hasXY = !isNaN(px) || !isNaN(py);
       if (isG2 || isG3) {
         if (check && isNaN(pi) && isNaN(pj)) {

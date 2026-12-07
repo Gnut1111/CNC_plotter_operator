@@ -28,6 +28,11 @@ const FW = Object.freeze({
   zAngleDown: profile.servo.angleDown,
   zSlewMsPerDeg: profile.servo.slewMsPerDeg,
   zSettleMs: profile.servo.settleMs,
+  zAngleMin: profile.servo.angleMin,
+  zAngleMax: profile.servo.angleMax,
+  zMapMode: profile.servo.zMapMode,
+  zLinearMin: profile.servo.zLinearMin,
+  zLinearMax: profile.servo.zLinearMax,
   maxLineLen: profile.maxLineBytes,
   endOfJob: null, // firmware MQTT không tự chạy G28
 });

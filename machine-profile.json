@@ -38,7 +38,13 @@
     "angleUp": 50,
     "angleDown": 105,
     "slewMsPerDeg": 8,
-    "settleMs": 120
+    "settleMs": 120,
+    "angleMin": 50,
+    "angleMax": 105,
+    "zMapMode": 0,
+    "zLinearMin": 0,
+    "zLinearMax": 1,
+    "zMapNote": "zValueToAngle() của firmware: zMapMode 0 → Z>0 là angleUp, Z≤0 là angleDown; zMapMode 1 → tuyến tính trong [zLinearMin..zLinearMax] sang [angleMin..angleMax]. Góc bị kẹp vào [angleMin..angleMax]."
   },
   "penLiftMax": 5,
   "penLowerFeedMax": 300,
@@ -61,6 +67,11 @@
       "Z_ANGLE_DOWN": "servo.angleDown",
       "Z_SLEW_DELAY_MS": "servo.slewMsPerDeg",
       "Z_SETTLE_MS": "servo.settleMs",
+      "Z_ANGLE_MIN": "servo.angleMin",
+      "Z_ANGLE_MAX": "servo.angleMax",
+      "Z_MAP_MODE": "servo.zMapMode",
+      "Z_LINEAR_MIN": "servo.zLinearMin",
+      "Z_LINEAR_MAX": "servo.zLinearMax",
       "MAX_LINE_LEN": "maxLineBytes"
     },
     "webCore": {
@@ -76,6 +87,11 @@
       "zAngleDown": "servo.angleDown",
       "zSlewMsPerDeg": "servo.slewMsPerDeg",
       "zSettleMs": "servo.settleMs",
+      "zAngleMin": "servo.angleMin",
+      "zAngleMax": "servo.angleMax",
+      "zMapMode": "servo.zMapMode",
+      "zLinearMin": "servo.zLinearMin",
+      "zLinearMax": "servo.zLinearMax",
       "maxLineLen": "maxLineBytes"
     }
   }

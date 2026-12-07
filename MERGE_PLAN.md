@@ -270,7 +270,7 @@ Máy này đã có **core esp32 3.3.8** và thư viện `ESPAsyncWebServer`, `As
 |---|---|
 | 1 | Chưa có công tắc hành trình và E-Stop: soft-home. Vẫn hiện thực đủ đường `ERROR → HOME → IDLE`, ERROR sinh từ lỗi logic. Khối endstop/E-Stop khai báo sẵn sau `#define ENABLE_ENDSTOPS 0`. |
 | 2 | Duyệt `caps` (tùy chọn, trong bản tin READY) và `error: "OUT_OF_BOUNDS"`. Phải cập nhật PROTO, SIM (kèm 3 chỗ lệch L9) và server (OUT_OF_BOUNDS là lỗi job, không đặt `needs_inspection`). Soft limit áp cho cả lệnh lẻ qua `cmd`. |
-| 3 | Ở core 0. Ban đầu chốt phương án A (bỏ F ở dòng chỉ có Z). Sau Giai đoạn 1 siết lại: dòng chỉ gồm `G0/G1 Z5 [F]` → `PENUP`, `G0/G1 Z0 [F]` → `PENDOWN`; Z khác thì không đổi, chỉ bỏ F và ghi cảnh báo. G0 không có F được thêm `F3000`. `normalizeJobLine` có unit test. Tiến độ tính theo byte của file gốc. |
+| 3 | Ở core 0. Dòng chỉ gồm `G0/G1 Z… [F…]`: góc = `zValueToAngle(Z)` của firmware; bằng `Z_ANGLE_UP` → `PENUP`, bằng `Z_ANGLE_DOWN` → `PENDOWN`; góc khác hoặc dòng có thêm từ khác → không đổi, bỏ F, cảnh báo. Hằng số lấy từ `machine-profile.json` (`servo.*`, được `check-firmware-profile.js` kiểm với `.ino`); firmware C++ gọi thẳng `zValueToAngle()`. F mặc định (`G0` F3000, `G1/G2/G3` F1500) chỉ được thêm cho tới khi job tự đặt F. `normalizeJobLine` có unit test; 9 file mẫu ở cả dạng server và web tĩnh chạy như trên firmware HTTP vừa khởi động. Tiến độ tính theo byte của file gốc. |
 | 4 | `drawFeedMax` 3000, `drawFeedDefault` 1800, `drawFeedVerifiedMax` null cho tới khi đo; `rapidFeed` 3000. Có `tools/feed-ladder.js`. |
 | 5 | (a) mốc firmware `b3c811101463e83c7d1d800a2740df39a05971a2`. (b) repo `Gnut1111/CNC_plotter_operator`, gcode-converter nhập bằng `git subtree add --prefix=gcode-converter` (không squash), branch `feat/mqtt-firmware` (theo CONTRIBUTING.md). Push branch + mở Pull Request, không commit thẳng `main`. |
 | 6 | arduino-mqtt (lwmqtt), task MQTT riêng ghim core 0, buffer ≥ 6 KB, publish có timeout, hàng đợi sự kiện tách khỏi `gcodeTask`. Đo khoảng cách nhịp tim lớn nhất khi vẽ nét dài; > 10 s thì dừng lại báo. |
@@ -282,6 +282,7 @@ Máy này đã có **core esp32 3.3.8** và thư viện `ESPAsyncWebServer`, `As
 | 12 | `hardware/README.md` tách "tình trạng thực tế" và "thiết kế theo đề cương". Firmware theo Quyết định 1 (`caps`: `limits:false`, `estop:false`). |
 | 13 | Kích thước bản vẽ mặc định `defaultDrawingMm` 150 mm; vùng vẽ là giới hạn máy, không phải khổ giấy. |
 | 14 | Giai đoạn 2 chạy song song với việc đo thời gian. Firmware HTTP mốc phải biên dịch và nạp được suốt Giai đoạn 2. |
+| 15 | **Firmware đã kiểm chứng (`gcode-converter/esp32s3_plotter/`) là chuẩn hành vi.** Tài liệu, giao thức, server, web hay mô hình nói khác thì sửa chúng theo firmware. Hằng số, ngưỡng, ánh xạ mà core 0 / server / mô hình cần thì lấy từ `.ino` (qua `machine-profile.json` có kiểm, hoặc gọi thẳng hàm của khối chuyển động), không chép tay, không suy từ đặc tả. |
 
 ## 10. Trạng thái
 
@@ -302,4 +303,4 @@ Máy này đã có **core esp32 3.3.8** và thư viện `ESPAsyncWebServer`, `As
 ## 12. Lỗi có từ trước, KHÔNG do việc ghép repo
 
 - **E2E B5 của gcode-converter** ("mở ảnh mới → vết bút cũ KHÔNG đè") hỏng. Commit mốc `4b77a5c` (gcode-converter, trước mọi thay đổi ghép repo) cũng hỏng đúng test này, đã kiểm trong một git worktree tạm. Chưa sửa.
-- **Web tĩnh nâng bút bằng `G0 Z1`** (`gcode-converter/js/core.js`, `PEN_UP`), không phải `Z5` như server. Với firmware HTTP thì không sao. Với firmware MQTT, dòng này không được đổi thành `PENUP` (chỉ cảnh báo). Phải thống nhất khi gộp hai bộ chuyển ảnh ở Giai đoạn 4.
+- ~~Web tĩnh nâng bút bằng `G0 Z1`, không phải `Z5`~~: **đã xử lý ở Bước 3.** Core 0 tính góc bằng `zValueToAngle()` như firmware, nên `G0 Z1` và `G0 Z5` đều thành `PENUP`. Không còn là việc của Giai đoạn 4.

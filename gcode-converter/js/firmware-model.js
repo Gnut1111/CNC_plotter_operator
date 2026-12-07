@@ -34,48 +34,91 @@
     return NaN;
   }
 
-  /** Hai giá trị Z duy nhất được đổi thành lệnh bút (khớp profile.penLiftMax và dòng hạ bút Z0). */
-  const PEN_UP_Z = 5, PEN_DOWN_Z = 0;
+  const f32 = Math.fround;
+
+  /**
+   * zValueToAngle() của firmware (esp32s3_plotter.ino), tính bằng float32 như C:
+   *   Z_MAP_MODE 0: Z > 0 → Z_ANGLE_UP, Z ≤ 0 → Z_ANGLE_DOWN
+   *   Z_MAP_MODE 1: t = constrain((Z − Z_LINEAR_MIN)/(Z_LINEAR_MAX − Z_LINEAR_MIN), 0, 1)
+   *                 góc = (int)(Z_ANGLE_MIN + t·(Z_ANGLE_MAX − Z_ANGLE_MIN) + 0.5)
+   * Hằng số lấy từ FW (zMapMode, zLinearMin/Max, zAngleMin/Max, zAngleUp/Down), là bản sao
+   * của #define trong .ino được tools/check-firmware-profile.js kiểm.
+   */
+  function zValueToAngle(z, FW) {
+    if (FW.zMapMode === 0) return f32(z) > 0 ? FW.zAngleUp : FW.zAngleDown;
+    let t = f32(f32(f32(z) - f32(FW.zLinearMin)) / f32(f32(FW.zLinearMax) - f32(FW.zLinearMin)));
+    t = arduinoConstrain(t, 0, 1);
+    return Math.trunc(f32(f32(FW.zAngleMin + f32(t * (FW.zAngleMax - FW.zAngleMin))) + 0.5));
+  }
 
   /**
    * Chuẩn hóa một dòng job ở core 0 trước khi đưa sang core 1 — CHỈ dùng cho
-   * job MQTT (firmware esp32s3_mqtt). Firmware C++ phải làm đúng như hàm này.
-   *  1. Dòng chỉ gồm G0/G1 + Z (+ F), Z đúng bằng 5 → "PENUP", Z đúng bằng 0 → "PENDOWN".
-   *     executeLine chạy PENUP/PENDOWN bằng đúng zServoMoveTo + zServoWaitDone như
-   *     đường "G1 Z0" (Z_MAP_MODE 0) nên thời gian và zCurrentAngle không đổi, nhưng
-   *     KHÔNG gọi moveTo(curX, curY): hết lệch 1 bước Y do posY/79·79 tính bằng float,
-   *     và F trên dòng bút không còn ghi đè feedRate modal (G1 Z0 F300 → 5 mm/s).
-   *  2. Dòng G0/G1 có Z nhưng không X, Y, I, J, mà không đổi được theo (1) (giá trị Z
-   *     khác, hoặc có thêm từ khác như G90): KHÔNG đổi thành lệnh bút, chỉ bỏ từ F,
-   *     và báo onWarn — đừng đổi mù, một giá trị Z trung gian sẽ bị làm sai âm thầm.
-   *  3. Dòng G0 không có F: thêm F = rapid mặc định, để rapidRate luôn đúng
-   *     dù trước đó có lệnh "G0 F…" nào (rapidRate là modal, giữ qua các job).
+   * job MQTT (firmware esp32s3_mqtt). Firmware C++ phải làm đúng như hàm này
+   * (và gọi chính zValueToAngle() của khối chuyển động).
+   *  1. Dòng chỉ gồm G0/G1 + Z (+ F): tính góc bằng zValueToAngle(Z) như firmware.
+   *     Góc = Z_ANGLE_UP → "PENUP", góc = Z_ANGLE_DOWN → "PENDOWN" (vd "G0 Z5" của server,
+   *     "G0 Z1" của web tĩnh, "G1 Z0 F300"). executeLine chạy PENUP/PENDOWN bằng đúng
+   *     zServoMoveTo + zServoWaitDone như dòng Z nên thời gian và zCurrentAngle không đổi,
+   *     nhưng KHÔNG gọi moveTo(curX, curY): hết lệch 1 bước Y do posY/79·79 tính bằng
+   *     float, và F trên dòng bút không còn ghi đè feedRate modal (G1 Z0 F300 → 5 mm/s).
+   *  2. Dòng G0/G1 có Z nhưng không X, Y, I, J, mà không đổi được theo (1) (góc ra khác
+   *     UP/DOWN, hoặc dòng có thêm từ khác như G90): KHÔNG đổi thành lệnh bút, chỉ bỏ F,
+   *     và báo onWarn.
+   *  3. feedRate và rapidRate của firmware là modal, chỉ đặt lúc khởi động và GIỮ QUA CÁC JOB.
+   *     Để mỗi job chạy như trên máy vừa khởi động: CHỪNG NÀO job chưa tự đặt F,
+   *       - dòng G0 không có F được thêm F = DEFAULT_RAPID_MM_S·60,
+   *       - dòng G1/G2/G3 có tọa độ mà không có F được thêm F = DEFAULT_FEED_MM_S·60.
+   *     Khi job đã tự đặt F (vd dòng "G0 F4800" của web tĩnh) thì tôn trọng F đó.
    *     Không dùng dòng "G0 F3000" đứng riêng để reset: processGCode vẫn gọi
    *     moveTo(curX, curY), và posY/79·79 tính bằng float có thể lệch 1 bước.
+   * job: trạng thái theo job { rapidSet, feedSet }, tạo mới bằng newJobState() lúc bắt đầu
+   *      mỗi job. Bỏ trống = coi như job chưa đặt F nào.
    * Dòng vào: đã trim và cắt comment như queueLine. Trả về dòng đã chuẩn hóa.
    * Tiến độ job vẫn tính theo byte của file GỐC, không theo dòng đã viết lại.
    */
-  function normalizeJobLine(line, FW, onWarn) {
+  const newJobState = () => ({ rapidSet: false, feedSet: false });
+
+  function normalizeJobLine(line, FW, onWarn, job) {
+    job = job || newJobState();
     const U = line.toUpperCase();
     const words = U.split(/[ \t]+/).filter(Boolean);
     const cmd = words.find((w) => !/^G(20|21|90|91|94)$/.test(w));
     if (!cmd) return line;
     const isG0 = cmd === "G0" || cmd === "G00";
     const isG1 = cmd === "G1" || cmd === "G01";
-    if (!isG0 && !isG1) return line;
+    const isArc = /^G0?[23]$/.test(cmd);
     const has = (k) => !isNaN(fwParm(U, k));
+    if (!isG0 && !isG1) {
+      // processGCode: F trên mọi dòng không phải G0 ghi vào feedRate
+      if (has("F")) job.feedSet = true;
+      else if (isArc && !job.feedSet) {
+        const withF = words.concat("F" + Math.round(FW.defaultFeedMmS * 60));
+        if (withF.join(" ").length <= FW.maxLineLen) return withF.join(" ");
+      }
+      return line;
+    }
     let out = words;
     if (has("Z") && !has("X") && !has("Y") && !has("I") && !has("J")) {
-      const z = fwParm(U, "Z");
+      const angle = zValueToAngle(fwParm(U, "Z"), FW);
       const onlyPen = words.every((w) => w === cmd || w[0] === "Z" || w[0] === "F");
-      if (onlyPen && z === PEN_UP_Z) return "PENUP";
-      if (onlyPen && z === PEN_DOWN_Z) return "PENDOWN";
-      if (onWarn) onWarn(`dòng Z không đổi thành lệnh bút (chỉ nhận đúng "G0/G1 Z${PEN_UP_Z}" hoặc "Z${PEN_DOWN_Z}"): ${line}`);
+      if (onlyPen && angle === FW.zAngleUp) return "PENUP";
+      if (onlyPen && angle === FW.zAngleDown) return "PENDOWN";
+      if (onWarn) onWarn(onlyPen
+        ? `dòng Z ra góc servo ${angle}°, không phải nâng (${FW.zAngleUp}°) hay hạ (${FW.zAngleDown}°): giữ nguyên dòng: ${line}`
+        : `dòng Z có thêm từ khác, không đổi thành lệnh bút: ${line}`);
       out = out.filter((w) => w[0] !== "F");
     }
-    if (isG0 && !out.some((w) => w[0] === "F")) {
-      const withF = out.concat("F" + Math.round(FW.defaultRapidMmS * 60));
-      if (withF.join(" ").length <= FW.maxLineLen) out = withF;
+    const hasF = out.some((w) => w[0] === "F");
+    if (hasF) {
+      if (isG0) job.rapidSet = true; else job.feedSet = true;
+    } else {
+      const moves = has("X") || has("Y");
+      const def = isG0 ? (job.rapidSet ? null : FW.defaultRapidMmS) : (job.feedSet || !moves ? null : FW.defaultFeedMmS);
+      if (def != null) {
+        const withF = out.concat("F" + Math.round(def * 60));
+        if (withF.join(" ").length <= FW.maxLineLen) out = withF;
+        else if (onWarn) onWarn(`không thêm được F mặc định (vượt ${FW.maxLineLen} ký tự): ${line}`);
+      }
     }
     return out === words ? line : out.join(" ");
   }
@@ -126,11 +169,18 @@
       };
       let abs = true, mm = true;
       let feed = FW.defaultFeedMmS, rapid = FW.defaultRapidMmS;
+      const jobState = newJobState();
       let sx = 0, sy = 0; // vị trí theo bước (firmware khởi động ở 0,0)
       let angle = FW.zAngleUp;
+      // zServoMoveTo kẹp góc vào [Z_ANGLE_MIN..Z_ANGLE_MAX]; servoTask: bước đầu chạy ngay,
+      // mỗi độ sau chờ slew, tới đích thì settle. opt.penTimeMs (nếu có) áp cho cú UP↔DOWN đủ.
+      const fullSwing = Math.abs(FW.zAngleDown - FW.zAngleUp);
       const setAngle = (a) => {
+        a = arduinoConstrain(a, FW.zAngleMin ?? -Infinity, FW.zAngleMax ?? Infinity);
         if (a === angle) return;
-        st.penMs += penTimeMs; st.penChanges++;
+        const d = Math.abs(a - angle);
+        st.penMs += d === fullSwing ? penTimeMs : (d - 1) * FW.zSlewMsPerDeg + FW.zSettleMs;
+        st.penChanges++;
         if (a === FW.zAngleDown) st.penDowns++;
         angle = a;
       };
@@ -139,7 +189,7 @@
         const sc = line.indexOf(";");
         if (sc >= 0) line = line.substring(0, sc).trim();
         if (!line || line[0] === "(") return;
-        if (mqtt) line = normalizeJobLine(line, FW, (w) => st.warnings.push(w));
+        if (mqtt) line = normalizeJobLine(line, FW, (w) => st.warnings.push(w), jobState);
         st.linesSent++;
         st.commMs += lineOverheadMs;
         line = line.toUpperCase();
@@ -164,7 +214,7 @@
         const curX = sx / FW.stepsPerMmX, curY = sy / FW.stepsPerMmY;
         const tx = isNaN(px) ? curX : abs ? px * uf : curX + px * uf;
         const ty = isNaN(py) ? curY : abs ? py * uf : curY + py * uf;
-        if (!isNaN(pz)) setAngle(pz > 0 ? FW.zAngleUp : FW.zAngleDown);
+        if (!isNaN(pz)) setAngle(zValueToAngle(pz, FW));
         const move = (x, y, spd) => {
           const nx = Math.trunc(x * FW.stepsPerMmX), ny = Math.trunc(y * FW.stepsPerMmY);
           const dx = nx - sx, dy = ny - sy;
@@ -193,10 +243,15 @@
       return st;
     }
 
-    return { FW, PEN_MOVE_MS, fwMoveTimeUs, estimateJob, normalizeJobLine: (line, onWarn) => normalizeJobLine(line, FW, onWarn) };
+    return {
+      FW, PEN_MOVE_MS, fwMoveTimeUs, estimateJob,
+      normalizeJobLine: (line, onWarn, job) => normalizeJobLine(line, FW, onWarn, job),
+      newJobState,
+      zValueToAngle: (z) => zValueToAngle(z, FW),
+    };
   }
 
-  const FirmwareModel = { create, fwParm, toFloatArduino, arduinoConstrain, normalizeJobLine, PEN_UP_Z, PEN_DOWN_Z };
+  const FirmwareModel = { create, fwParm, toFloatArduino, arduinoConstrain, normalizeJobLine, newJobState, zValueToAngle };
   if (typeof module !== "undefined" && module.exports) module.exports = FirmwareModel;
   else root.FirmwareModel = FirmwareModel;
 })(typeof self !== "undefined" ? self : this);

@@ -60,7 +60,8 @@ Hệ quả:
 - Với G90 và đủ X Y trên mỗi dòng, sai số bị chặn dưới 2 bước mỗi trục. Không cần sửa khối chuyển động.
 - **G91 bị cấm trong job.** Server (`validateGcode`), web tĩnh và firmware MQTT (quét file trước `FILE_OK`, lỗi `G91_NOT_ALLOWED`) đều từ chối.
 - Jog qua MQTT: core 0 tính đích bằng số bước nguyên, `target = posSteps + round(delta_mm × bước/mm)`, rồi gửi `G90 G1` tuyệt đối với số mm mà firmware cắt ra đúng `target`. Không dùng G91.
-- Firmware MQTT đổi dòng bút `G0 Z5` / `G1 Z0 F…` thành `PENUP` / `PENDOWN` ở core 0. Hai lệnh này chạy cùng `zServoMoveTo` + `zServoWaitDone` (vẫn 552 ms) nhưng không gọi `moveTo`, nên hết lệch 1 bước. Chỉ đổi đúng Z5 và Z0; giá trị Z khác được gửi nguyên dòng (bỏ F) kèm cảnh báo.
+- Firmware MQTT đổi dòng bút (chỉ gồm `G0/G1 Z… [F…]`) thành `PENUP` / `PENDOWN` ở core 0. Góc được tính bằng chính `zValueToAngle()` của firmware: ra `Z_ANGLE_UP` thì thành `PENUP`, ra `Z_ANGLE_DOWN` thì thành `PENDOWN`. Vì vậy `G0 Z5` của server và `G0 Z1` của web tĩnh đều được hiểu đúng như firmware vốn hiểu. Hai lệnh này chạy cùng `zServoMoveTo` + `zServoWaitDone` (vẫn 552 ms) nhưng không gọi `moveTo`, nên hết lệch 1 bước. Dòng ra góc khác (`Z_MAP_MODE 1`) hoặc có thêm từ khác thì gửi nguyên (bỏ F) kèm cảnh báo.
+- `feedRate` / `rapidRate` của firmware giữ qua các job. Core 0 thêm F mặc định (`G0` F3000, `G1/G2/G3` F1500) cho tới khi chính job tự đặt F, để mỗi job chạy như trên máy vừa khởi động.
 
 `server/test/position-drift.test.js` kiểm các giới hạn trên. Mọi thay đổi đụng tới phép tính vị trí phải chạy qua công cụ này.
 

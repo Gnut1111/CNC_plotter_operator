@@ -8,22 +8,22 @@ const m = FM.create(C.FW);
 const N = m.normalizeJobLine;
 
 const cases = [
-  // 1. Dòng chỉ gồm G0/G1 + Z (+F), Z đúng 5 hoặc 0 → lệnh bút (không qua moveTo, F bị bỏ)
+  // 1. Dòng chỉ gồm G0/G1 + Z (+F): góc = zValueToAngle(Z) như firmware (Z_MAP_MODE 0: Z>0 nâng, Z≤0 hạ)
   ["G1 Z0 F300", "PENDOWN"],
   ["G1 Z0", "PENDOWN"],
   ["g1 z0 f300", "PENDOWN"],
-  ["G0 Z5", "PENUP"],
+  ["G0 Z5", "PENUP"],                     // dòng nâng bút của server
+  ["G0 Z1", "PENUP"],                     // dòng nâng bút của web tĩnh (core.js PEN_UP)
   ["G0 Z5 F600", "PENUP"],
   ["G1 Z5", "PENUP"],
   ["G0 Z5.0", "PENUP"],
+  ["G1 Z2 F300", "PENUP"],                // firmware cũng hiểu Z2 là nâng
+  ["G0 Z0.001", "PENUP"],
   ["G01 Z0.000 F60", "PENDOWN"],
-  // 2. Z khác 5/0, hoặc có thêm từ khác: KHÔNG đổi thành lệnh bút, chỉ bỏ F (kèm cảnh báo)
-  ["G01 Z-0.5 F120", "G01 Z-0.5"],
-  ["G1 Z2 F300", "G1 Z2"],
-  ["G0 Z4.9", "G0 Z4.9 F3000"],           // G0 không có F → thêm rapid mặc định
-  ["G0 Z10 F600", "G0 Z10 F3000"],
-  ["G21 G90 G1 Z0 F300", "G21 G90 G1 Z0"],// đổi thành PENDOWN sẽ làm mất G21 G90
-  ["G1 Z0 AX5 F300", "G1 Z0 AX5"],        // "AX5" không phải từ X, nhưng là từ lạ → không đổi
+  ["G01 Z-0.5 F120", "PENDOWN"],
+  // 2. Dòng Z có thêm từ khác: KHÔNG đổi thành lệnh bút (sẽ mất từ đó), chỉ bỏ F, kèm cảnh báo
+  ["G21 G90 G1 Z0 F300", "G21 G90 G1 Z0"],
+  ["G1 Z0 AX5 F300", "G1 Z0 AX5"],        // "AX5" không phải từ X, nhưng là từ lạ
   // Có X, Y, I hoặc J → KHÔNG đụng F, không đổi thành lệnh bút
   ["G1 X10 Z0 F300", "G1 X10 Z0 F300"],
   ["G1 Y10 Z0 F300", "G1 Y10 Z0 F300"],
@@ -44,17 +44,71 @@ const cases = [
 ];
 for (const [inp, want] of cases) assert.strictEqual(N(inp), want, `normalizeJobLine("${inp}")`);
 
+// Trạng thái theo job: F mặc định chỉ được thêm CHỪNG NÀO job chưa tự đặt F (feedRate/rapidRate
+// của firmware giữ qua các job; mỗi job phải chạy như trên máy vừa khởi động)
+const runJob = (lines) => { const st = m.newJobState(); return lines.map((l) => N(l, null, st)); };
+assert.deepStrictEqual(runJob(["G0 X1 Y1", "G0 F4800", "G0 X2 Y2"]), ["G0 X1 Y1 F3000", "G0 F4800", "G0 X2 Y2"]);
+assert.deepStrictEqual(runJob(["G1 X1 Y1", "G1 F1800", "G1 X2 Y2"]), ["G1 X1 Y1 F1500", "G1 F1800", "G1 X2 Y2"]);
+assert.deepStrictEqual(runJob(["G2 X10 Y0 I5 J0", "G1 X1 Y1 F600", "G3 X0 Y0 I5 J0"]),
+  ["G2 X10 Y0 I5 J0 F1500", "G1 X1 Y1 F600", "G3 X0 Y0 I5 J0"]);
+// F bị bỏ ở dòng bút không tính là job đã đặt F
+assert.deepStrictEqual(runJob(["G1 Z0 F300", "G1 X1 Y1"]), ["PENDOWN", "G1 X1 Y1 F1500"]);
+// F của G0 không đặt feed và ngược lại
+assert.deepStrictEqual(runJob(["G0 F4800", "G1 X1 Y1", "G1 F900", "G0 X0 Y0"]), ["G0 F4800", "G1 X1 Y1 F1500", "G1 F900", "G0 X0 Y0"]);
+
+// 9 file mẫu, cả dạng web tĩnh (G0 Z1 / G1 Z0) lẫn dạng server (G0 Z5 / G1 Z0 F300, G1 luôn có F):
+// job MQTT đã chuẩn hóa phải chạy như file gốc trên firmware HTTP vừa khởi động — cùng thời gian bút,
+// không cảnh báo, chỉ chênh vài ms do bỏ các đoạn 1 bước (dòng Z không còn gọi moveTo).
+{
+  const fs = require("fs"), path = require("path");
+  const dir = path.join(__dirname, "fixtures", "gcode");
+  const m0 = FM.create({ ...C.FW, endOfJob: null });
+  const toServer = (t) => {
+    let g1 = "1800";
+    const out = [];
+    for (const l of t.split(/\r?\n/)) {
+      const u = l.trim().toUpperCase(), mf = /^G1 F(\d+)$/.exec(u);
+      if (mf) { g1 = mf[1]; continue; }
+      if (/^G0 F\d+$/.test(u)) continue;
+      out.push(u === "G0 Z1" ? "G0 Z5" : u === "G1 Z0" ? "G1 Z0 F300" : /^G1 X/.test(u) && !/ F/.test(u) ? `${u} F${g1}` : l);
+    }
+    return out.join("\n");
+  };
+  for (const f of fs.readdirSync(dir)) {
+    const web = fs.readFileSync(path.join(dir, f), "utf8");
+    for (const [form, t] of [["web", web], ["server", toServer(web)]]) {
+      const h = m0.estimateJob(t, { jobMode: "http" }), q = m0.estimateJob(t, { jobMode: "mqtt" });
+      assert.strictEqual(q.penMs, h.penMs, `${f} (${form}): thời gian bút`);
+      assert.strictEqual(q.penChanges, h.penChanges, `${f} (${form}): số lần đổi bút`);
+      assert.deepStrictEqual(q.warnings, [], `${f} (${form}): cảnh báo`);
+      assert.ok(Math.abs(q.timeSec - h.timeSec) < 0.05, `${f} (${form}): MQTT ${q.timeSec} s, HTTP ${h.timeSec} s`);
+    }
+  }
+}
+
 // Cảnh báo: chỉ khi dòng Z KHÔNG được đổi thành lệnh bút
-const warned = (line) => { const w = []; N(line, (x) => w.push(x)); return w.length; };
-assert.strictEqual(warned("G1 Z2 F300"), 1);
+const warned = (line, fn = N) => { const w = []; fn(line, (x) => w.push(x)); return w.length; };
 assert.strictEqual(warned("G21 G90 G1 Z0"), 1);
 assert.strictEqual(warned("G1 Z0 F300"), 0);
+assert.strictEqual(warned("G0 Z1"), 0);
 assert.strictEqual(warned("G1 X1 Y1 F300"), 0);
 
-// Hai giá trị Z được đổi phải đúng là dòng bút của server (profile.penLiftMax = 5, hạ bút Z0)
-const profile = require("../../machine-profile.json");
-assert.strictEqual(FM.PEN_UP_Z, profile.penLiftMax, "PEN_UP_Z lệch machine-profile.json penLiftMax");
-assert.strictEqual(FM.PEN_DOWN_Z, 0);
+// Z_MAP_MODE 1 (tuyến tính): góc trung gian KHÔNG đổi thành lệnh bút, giữ nguyên dòng (bỏ F) + cảnh báo
+const lin = FM.create({ ...C.FW, zMapMode: 1, zLinearMin: 0, zLinearMax: 1, zAngleMin: 50, zAngleMax: 105, zAngleUp: 105, zAngleDown: 50 });
+assert.strictEqual(lin.zValueToAngle(1), 105);
+assert.strictEqual(lin.zValueToAngle(5), 105);    // kẹp t vào [0..1]
+assert.strictEqual(lin.zValueToAngle(0), 50);
+assert.strictEqual(lin.zValueToAngle(0.5), 78);   // (int)(50 + 0.5·55 + 0.5) = 78
+assert.strictEqual(lin.normalizeJobLine("G0 Z1"), "PENUP");
+assert.strictEqual(lin.normalizeJobLine("G1 Z0 F300"), "PENDOWN");
+assert.strictEqual(lin.normalizeJobLine("G1 Z0.5 F300"), "G1 Z0.5");
+assert.strictEqual(warned("G1 Z0.5 F300", lin.normalizeJobLine), 1);
+
+// Mô hình dùng đúng hằng số đang chạy trên máy (check-firmware-profile.js kiểm FW của core.js
+// và machine-profile.json khớp #define trong .ino; ở đây kiểm các hằng số zValueToAngle cần có mặt)
+for (const k of ["zMapMode", "zLinearMin", "zLinearMax", "zAngleMin", "zAngleMax", "zAngleUp", "zAngleDown"]) {
+  assert.ok(Number.isFinite(C.FW[k]), `core.js FW thiếu ${k}`);
+}
 
 // PENUP/PENDOWN tốn đúng thời gian như dòng Z cũ (zServoMoveTo + zServoWaitDone = PEN_MOVE_MS)
 const NL = String.fromCharCode(10);
@@ -80,4 +134,4 @@ const noLift = m.estimateJob("G21\nG90\nG0 Z5\nG0 X10 Y10\nG1 Z0 F300\nG1 X20 Y1
 assert.strictEqual(noLift.penChanges, 2, "cuối job MQTT luôn nâng bút");
 assert.strictEqual(noLift.homeReturnLen, 0, "job MQTT không tự về gốc");
 
-console.log(`OK: ${cases.length} cặp normalizeJobLine + cảnh báo + thời gian lệnh bút + 4 kiểm tra mô hình job MQTT`);
+console.log(`OK: ${cases.length} cặp normalizeJobLine + cảnh báo + Z_MAP_MODE 1 + thời gian lệnh bút + 4 kiểm tra mô hình job MQTT`);
