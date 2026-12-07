@@ -8,6 +8,8 @@ Viết tắt:
 - **SIM**: `CNC_plotter_operator-main/simulator/sim.js`
 - **PROTO**: `CNC_plotter_operator-main/docs/mqtt-protocol.md`
 
+> Đường dẫn `*-main/` ở trên là hai bản giải nén cũ lúc khảo sát (2026-12-07). Chúng đã được dời vào `_backup_giai_doan_1/_archive_zip_cu/` **bên ngoài** repo và không còn dùng. Trong repo này: FW-S3 = `gcode-converter/esp32s3_plotter/esp32s3_plotter.ino`, SRV = `server/src/`, SIM = `simulator/sim.js`, PROTO = `docs/mqtt-protocol.md`. Các mục L7, L8 bên dưới mô tả hai bản cũ đó tại thời điểm khảo sát.
+
 ---
 
 ## 1. Những chỗ code khác với bản mô tả bối cảnh

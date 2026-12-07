@@ -1,7 +1,7 @@
 /* Chạy 6 ảnh trong ../Anh_test qua CHÍNH trang web (Chrome headless, DevTools Protocol).
    Ảnh JPEG được giải mã bằng trình duyệt — giống hệt khi người dùng mở ảnh.
 
-   1) Ở thư mục cha của project (Do_an_chuyen_nganh_IoT):
+   1) Ở thư mục cha của project (trong repo hợp nhất: gốc repo CNC_plotter_operator):
         python -m http.server 5173 --bind 127.0.0.1
    2) node test/run-browser.js
    Kết quả: test/output/<ảnh>.gcode, _app.png (giao diện), _preview.png (dựng lại từ G-code),
@@ -16,7 +16,9 @@ const C = require("../js/core.js");
 
 const CHROME = process.env.CHROME || "C:/Program Files/Google/Chrome/Application/chrome.exe";
 const ROOT = process.env.ROOT_URL || "http://127.0.0.1:5173";
-const APP = `${ROOT}/gcode-converter-main/index.html`;
+// Tên thư mục project lấy từ đĩa (repo hợp nhất: gcode-converter), không gắn cứng.
+const APP_DIR = path.basename(path.resolve(__dirname, ".."));
+const APP = `${ROOT}/${APP_DIR}/index.html`;
 const OUT = path.join(__dirname, "output");
 const IMG_DIR = path.join(__dirname, "..", "..", "Anh_test");
 const PORT = 9333;
@@ -74,7 +76,7 @@ async function main() {
       const title = `${name}: ${sum.strokes} net, ve ${(sum.drawLenMm / 1000).toFixed(2)} m, chay khong ${(sum.travelMm / 1000).toFixed(2)} m, ~${(sum.timeSec / 60).toFixed(1)} phut`;
       for (const [suffix, colorful] of [["_preview", false], ["_strokes", true]]) {
         fs.writeFileSync(path.join(OUT, name + suffix + ".svg"), gcodeToSvg(gcode, C.DEFAULTS, title + (colorful ? " (moi net 1 mau)" : ""), colorful));
-        await send("Page.navigate", { url: `${ROOT}/gcode-converter-main/test/output/${name}${suffix}.svg` });
+        await send("Page.navigate", { url: `${ROOT}/${APP_DIR}/test/output/${name}${suffix}.svg` });
         await sleep(400);
         await shot(path.join(OUT, name + suffix + ".png"), 800, 840);
         fs.unlinkSync(path.join(OUT, name + suffix + ".svg"));
@@ -98,7 +100,7 @@ async function main() {
       await shot(path.join(OUT, "mau_hieu_chuan_app.png"), 1600, 1500);
       fs.writeFileSync(path.join(OUT, "mau_hieu_chuan_preview.svg"), gcodeToSvg(gcode, C.DEFAULTS,
         `mau hieu chuan: ${sum.strokes} net, ${sum.lines} dong, ~${(sum.timeSec / 60).toFixed(1)} phut`, false));
-      await send("Page.navigate", { url: `${ROOT}/gcode-converter-main/test/output/mau_hieu_chuan_preview.svg` });
+      await send("Page.navigate", { url: `${ROOT}/${APP_DIR}/test/output/mau_hieu_chuan_preview.svg` });
       await sleep(400);
       await shot(path.join(OUT, "mau_hieu_chuan_preview.png"), 800, 840);
       fs.unlinkSync(path.join(OUT, "mau_hieu_chuan_preview.svg"));
