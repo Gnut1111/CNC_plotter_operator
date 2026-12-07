@@ -23,7 +23,8 @@ Code tham khảo cũ (ESP32 + Pico, repo CNC_Ploter) nằm trong `legacy/`.
 ```cpp
 #define WIFI_SSID   "..."
 #define WIFI_PASS   "..."
-#define MQTT_HOST   "..."   // IP máy chạy server (broker nhúng)
+#define MQTT_BROKER "..."   // IP máy chạy server (broker nhúng)
+#define MQTT_PORT   1883
 #define MACHINE_ID  "cnc-01"
 #define MACHINE_TOKEN "..."   // lấy ở Quản trị → Máy CNC
 ```
