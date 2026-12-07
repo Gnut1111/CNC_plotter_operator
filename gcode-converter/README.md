@@ -51,6 +51,8 @@ Trước đây ESP32 lo Wi-Fi/web còn Pico lo G-code/stepper/servo, hai bên n�
 | PSRAM | **OPI PSRAM** (bắt buộc để nhận file tới 4 MB; tắt thì chỉ còn 64 KB) |
 | USB CDC On Boot | Enabled nếu cắm cổng "USB" (native) để xem log |
 
+Trước khi biên dịch: chép `esp32s3_plotter/secrets.example.h` thành `esp32s3_plotter/secrets.h` và đặt mật khẩu SoftAP (`SOFTAP_PASSWORD`, 8–63 ký tự). File `secrets.h` không được commit. Thiếu file này thì trình biên dịch báo lỗi rõ ràng.
+
 Thư viện: **ESPAsyncWebServer** và **AsyncTCP** (bản ESP32Async). Sau khi nạp, Serial Monitor 115200 in `Job buffer: 4096 KB (PSRAM)`. Nếu thấy `RAM` thì PSRAM chưa được bật.
 
 Có thể gõ G-code trực tiếp vào Serial Monitor để debug: mỗi dòng trả `ok X:.. Y:.. Z:..`, còn `STOP` dừng ngay.
@@ -85,7 +87,7 @@ Có thể gõ G-code trực tiếp vào Serial Monitor để debug: mỗi dòng 
 1. **Bật nguồn** máy: driver động cơ, ESP32-S3. Khi khởi động, ESP32-S3 nhấc bút và coi vị trí hiện tại là (0,0).
 2. **Đưa bút về góc gốc bằng tay.** Đó là góc X nhỏ nhất, Y nhỏ nhất, tức góc dưới-trái trên khung xem trước. Máy không có công tắc hành trình, nên góc này do bạn đặt.
    - Firmware bật motor ngay khi khởi động nên trục bị khóa. Muốn đẩy tay: gửi `M18` (nút Tắt motor), đẩy xe trượt về góc gốc, rồi gửi **`M17`** để bật lại motor trước khi làm bước 5.
-3. **Bắt Wi-Fi** của ESP32 trên laptop (SSID `MayVe_ESP32` trong `esp32s3_plotter.ino`).
+3. **Bắt Wi-Fi** của ESP32 trên laptop (SSID `MayVe_ESP32` trong `esp32s3_plotter.ino`, mật khẩu là `SOFTAP_PASSWORD` trong `secrets.h`).
 4. **Mở web**: mở `index.html` → bấm **Kết nối**. Ô trạng thái phải báo "Đã kết nối" và hiện "Idle".
 5. **Set Zero** (`G92 X0 Y0`): lấy vị trí bút hiện tại làm (0,0).
    - Lần đầu chạy, nên jog thử 10 mm theo +X và +Y để chắc chiều trục khớp với khung xem trước. Nếu ngược chiều, sửa `INVERT_X/Y` trong firmware.

@@ -36,9 +36,16 @@
 
 /* ================================================================
    CẤU HÌNH WI-FI
+   Mật khẩu SoftAP nằm trong secrets.h (không commit, xem secrets.example.h).
    ================================================================ */
+#if __has_include("secrets.h")
+#include "secrets.h"
+#endif
+#ifndef SOFTAP_PASSWORD
+#error "Thiếu secrets.h: chép secrets.example.h thành secrets.h rồi đặt SOFTAP_PASSWORD (8-63 ký tự)."
+#endif
 const char* WIFI_SSID     = "MayVe_ESP32";
-const char* WIFI_PASSWORD = "12345678";
+const char* WIFI_PASSWORD = SOFTAP_PASSWORD;
 const int   WIFI_CHANNEL  = 6;            // 1, 6, hoặc 11 ít nhiễu nhất
 const int   WIFI_MAX_CONN = 2;            // tối đa số client
 
