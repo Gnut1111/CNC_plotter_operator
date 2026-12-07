@@ -19,13 +19,37 @@
 
   const arduinoConstrain = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
-  /** Arduino String.toFloat(): đọc số ở đầu chuỗi, không có số → 0. */
+  /**
+   * String::toFloat() của arduino-esp32 = (float)atof(chuỗi) (WString.cpp). atof đọc tiền tố
+   * dài nhất theo cú pháp strtod: số thập phân có mũ ("1e2" → 100), hex ("0x10" → 16, "0x1p3" → 8),
+   * "inf"/"infinity", "nan"; không có số → 0.
+   */
   function toFloatArduino(s) {
-    const m = /^\s*[-+]?(\d+\.?\d*|\.\d+)/.exec(s);
-    return m ? parseFloat(m[0]) : 0;
+    const t = /^[ \t\n\v\f\r]*([-+]?)([\s\S]*)$/.exec(s);
+    const sign = t[1] === "-" ? -1 : 1, r = t[2];
+    let m;
+    if (/^inf/i.test(r)) return sign * Infinity;
+    if (/^nan/i.test(r)) return NaN;
+    if ((m = /^0x([0-9a-f]*)(?:\.([0-9a-f]*))?/i.exec(r)) && (m[1] || m[2])) {
+      const frac = m[2] || "";
+      let v = parseInt((m[1] || "0") + frac, 16) / Math.pow(16, frac.length);
+      const e = /^p([-+]?\d+)/i.exec(r.slice(m[0].length));
+      if (e) v *= Math.pow(2, Number(e[1]));
+      return sign * v;
+    }
+    m = /^(\d+\.?\d*|\.\d+)(e[-+]?\d+)?/i.exec(r);
+    return m ? sign * parseFloat(m[0]) : 0;
   }
 
-  /** hasParm/parseParm của firmware: khóa ở đầu dòng hoặc ngay sau dấu cách/tab. */
+  /** hasParm của firmware: khóa ở đầu dòng hoặc ngay sau dấu cách/tab. */
+  function fwHas(line, key) {
+    for (let i = 0; i < line.length; i++) {
+      if (line[i] === key && (i === 0 || line[i - 1] === " " || line[i - 1] === "\t")) return true;
+    }
+    return false;
+  }
+
+  /** parseParm của firmware (giá trị sau khóa), không có khóa → NaN. */
   function fwParm(line, key) {
     for (let i = 0; i < line.length; i++) {
       if (line[i] === key && (i === 0 || line[i - 1] === " " || line[i - 1] === "\t"))
@@ -87,7 +111,7 @@
     const isG0 = cmd === "G0" || cmd === "G00";
     const isG1 = cmd === "G1" || cmd === "G01";
     const isArc = /^G0?[23]$/.test(cmd);
-    const has = (k) => !isNaN(fwParm(U, k));
+    const has = (k) => fwHas(U, k);
     if (!isG0 && !isG1) {
       // processGCode: F trên mọi dòng không phải G0 ghi vào feedRate
       if (has("F")) job.feedSet = true;
@@ -251,7 +275,7 @@
     };
   }
 
-  const FirmwareModel = { create, fwParm, toFloatArduino, arduinoConstrain, normalizeJobLine, newJobState, zValueToAngle };
+  const FirmwareModel = { create, fwParm, fwHas, toFloatArduino, arduinoConstrain, normalizeJobLine, newJobState, zValueToAngle };
   if (typeof module !== "undefined" && module.exports) module.exports = FirmwareModel;
   else root.FirmwareModel = FirmwareModel;
 })(typeof self !== "undefined" ? self : this);

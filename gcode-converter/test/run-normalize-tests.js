@@ -134,4 +134,14 @@ const noLift = m.estimateJob("G21\nG90\nG0 Z5\nG0 X10 Y10\nG1 Z0 F300\nG1 X20 Y1
 assert.strictEqual(noLift.penChanges, 2, "cuối job MQTT luôn nâng bút");
 assert.strictEqual(noLift.homeReturnLen, 0, "job MQTT không tự về gốc");
 
-console.log(`OK: ${cases.length} cặp normalizeJobLine + cảnh báo + Z_MAP_MODE 1 + thời gian lệnh bút + 4 kiểm tra mô hình job MQTT`);
+// Firmware đọc số bằng String::toFloat() = (float)atof() (arduino-esp32 WString.cpp): cú pháp strtod.
+// tools/check-job-logic.js so cùng các ca này với atof thật (g++); ở đây giữ vài ca để chạy không cần g++.
+for (const [s, want] of [["1e2", 100], ["0x10", 16], ["0x1p3", 8], ["-.5", -0.5], ["1e", 1], ["abc", 0], ["0x", 0], ["  +3x", 3]]) {
+  assert.strictEqual(FM.toFloatArduino(s), want, `toFloatArduino("${s}")`);
+}
+assert.ok(Number.isNaN(FM.toFloatArduino("nan")) && FM.toFloatArduino("-INF") === -Infinity);
+// Có tham số = có khóa (hasParm), kể cả khi giá trị không phải số
+assert.strictEqual(N("G1 XNAN"), "G1 XNAN F1500");
+assert.strictEqual(N("G1 X1e2 Y0"), "G1 X1E2 Y0 F1500");   // dòng viết lại được in hoa
+
+console.log(`OK: ${cases.length} cặp normalizeJobLine + cảnh báo + Z_MAP_MODE 1 + thời gian lệnh bút + 4 kiểm tra mô hình job MQTT + đọc số kiểu atof`);
