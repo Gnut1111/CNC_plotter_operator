@@ -60,6 +60,14 @@ function check(profile = PROFILE) {
         if (!(profile[key] <= cap)) problems.push(`${path.basename(file)}: ${key} = ${profile[key]} mm/phút vượt trần firmware kẹp MAX_SPEED_MM_S × 60 = ${cap}`);
       }
     }
+    // Hằng số chỉ firmware MQTT có (soft limit của core 0)
+    if (path.basename(file) === "esp32s3_mqtt.ino") {
+      for (const [name, key] of Object.entries(profile.mirrors.firmwareMqtt || {})) {
+        const want = get(profile, key);
+        if (!(name in defs)) problems.push(`${path.basename(file)}: thiếu #define ${name} (cần ${want} = ${key})`);
+        else if (defs[name] !== want) problems.push(`${path.basename(file)}: ${name} = ${defs[name]}, machine-profile.json ${key} = ${want}`);
+      }
+    }
     checked.push(file);
   }
   const core = firstExisting(CONVERTER_DIRS.map((d) => path.join(d, "js", "core.js")));

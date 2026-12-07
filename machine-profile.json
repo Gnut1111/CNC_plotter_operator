@@ -74,6 +74,10 @@
       "Z_LINEAR_MAX": "servo.zLinearMax",
       "MAX_LINE_LEN": "maxLineBytes"
     },
+    "firmwareMqtt": {
+      "WORK_AREA_X_MM": "workArea.width",
+      "WORK_AREA_Y_MM": "workArea.height"
+    },
     "webCore": {
       "stepsPerMmX": "stepsPerMm.x",
       "stepsPerMmY": "stepsPerMm.y",

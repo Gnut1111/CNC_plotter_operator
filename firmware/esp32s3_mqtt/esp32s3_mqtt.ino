@@ -60,6 +60,12 @@
    limits:false, estop:false. Khi lắp công tắc, mã đọc công tắc sẽ được thêm sau cờ này. */
 #define ENABLE_ENDSTOPS 0
 
+/* Vùng máy cho soft limit của core 0 (quét job trước FILE_OK, jog). Khối chuyển động KHÔNG
+   kiểm vùng; bản HTTP cũng không. Bản sao của machine-profile.json workArea
+   (tools/check-firmware-profile.js kiểm). */
+#define WORK_AREA_X_MM  350.0f
+#define WORK_AREA_Y_MM  350.0f
+
 // ==== BEGIN MOTION CORE (do not edit — chép nguyên từ esp32s3_plotter.ino, kiểm bằng tools/check-motion-core.js) ====
 /* ================================================================
    CẤU HÌNH CHÂN (ESP32-S3-N16R8)
