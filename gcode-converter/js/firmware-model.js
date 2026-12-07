@@ -34,19 +34,28 @@
     return NaN;
   }
 
+  /** Hai giá trị Z duy nhất được đổi thành lệnh bút (khớp profile.penLiftMax và dòng hạ bút Z0). */
+  const PEN_UP_Z = 5, PEN_DOWN_Z = 0;
+
   /**
    * Chuẩn hóa một dòng job ở core 0 trước khi đưa sang core 1 — CHỈ dùng cho
    * job MQTT (firmware esp32s3_mqtt). Firmware C++ phải làm đúng như hàm này.
-   *  1. Dòng G0/G1 chỉ có Z (không X, Y, I, J): bỏ từ F.
-   *     Servo chạy tốc độ cố định nên F trên dòng Z vô nghĩa, nhưng
-   *     processGCode vẫn ghi F đó đè lên feedRate modal (G1 Z0 F300 → 5 mm/s).
-   *  2. Dòng G0 không có F: thêm F = rapid mặc định, để rapidRate luôn đúng
+   *  1. Dòng chỉ gồm G0/G1 + Z (+ F), Z đúng bằng 5 → "PENUP", Z đúng bằng 0 → "PENDOWN".
+   *     executeLine chạy PENUP/PENDOWN bằng đúng zServoMoveTo + zServoWaitDone như
+   *     đường "G1 Z0" (Z_MAP_MODE 0) nên thời gian và zCurrentAngle không đổi, nhưng
+   *     KHÔNG gọi moveTo(curX, curY): hết lệch 1 bước Y do posY/79·79 tính bằng float,
+   *     và F trên dòng bút không còn ghi đè feedRate modal (G1 Z0 F300 → 5 mm/s).
+   *  2. Dòng G0/G1 có Z nhưng không X, Y, I, J, mà không đổi được theo (1) (giá trị Z
+   *     khác, hoặc có thêm từ khác như G90): KHÔNG đổi thành lệnh bút, chỉ bỏ từ F,
+   *     và báo onWarn — đừng đổi mù, một giá trị Z trung gian sẽ bị làm sai âm thầm.
+   *  3. Dòng G0 không có F: thêm F = rapid mặc định, để rapidRate luôn đúng
    *     dù trước đó có lệnh "G0 F…" nào (rapidRate là modal, giữ qua các job).
    *     Không dùng dòng "G0 F3000" đứng riêng để reset: processGCode vẫn gọi
    *     moveTo(curX, curY), và posY/79·79 tính bằng float có thể lệch 1 bước.
    * Dòng vào: đã trim và cắt comment như queueLine. Trả về dòng đã chuẩn hóa.
+   * Tiến độ job vẫn tính theo byte của file GỐC, không theo dòng đã viết lại.
    */
-  function normalizeJobLine(line, FW) {
+  function normalizeJobLine(line, FW, onWarn) {
     const U = line.toUpperCase();
     const words = U.split(/[ \t]+/).filter(Boolean);
     const cmd = words.find((w) => !/^G(20|21|90|91|94)$/.test(w));
@@ -57,6 +66,11 @@
     const has = (k) => !isNaN(fwParm(U, k));
     let out = words;
     if (has("Z") && !has("X") && !has("Y") && !has("I") && !has("J")) {
+      const z = fwParm(U, "Z");
+      const onlyPen = words.every((w) => w === cmd || w[0] === "Z" || w[0] === "F");
+      if (onlyPen && z === PEN_UP_Z) return "PENUP";
+      if (onlyPen && z === PEN_DOWN_Z) return "PENDOWN";
+      if (onWarn) onWarn(`dòng Z không đổi thành lệnh bút (chỉ nhận đúng "G0/G1 Z${PEN_UP_Z}" hoặc "Z${PEN_DOWN_Z}"): ${line}`);
       out = out.filter((w) => w[0] !== "F");
     }
     if (isG0 && !out.some((w) => w[0] === "F")) {
@@ -108,7 +122,7 @@
       const lineOverheadMs = opt.lineOverheadMs ?? 0;
       const st = {
         linesSent: 0, moveUs: 0, penMs: 0, commMs: 0, penChanges: 0, penDowns: 0,
-        drawLen: 0, travelLen: 0, homeReturnLen: 0, segments: 0,
+        drawLen: 0, travelLen: 0, homeReturnLen: 0, segments: 0, warnings: [],
       };
       let abs = true, mm = true;
       let feed = FW.defaultFeedMmS, rapid = FW.defaultRapidMmS;
@@ -125,10 +139,13 @@
         const sc = line.indexOf(";");
         if (sc >= 0) line = line.substring(0, sc).trim();
         if (!line || line[0] === "(") return;
-        if (mqtt) line = normalizeJobLine(line, FW);
+        if (mqtt) line = normalizeJobLine(line, FW, (w) => st.warnings.push(w));
         st.linesSent++;
         st.commMs += lineOverheadMs;
         line = line.toUpperCase();
+        // executeLine: PENUP/PENDOWN chỉ đổi góc servo, không qua processGCode/moveTo
+        if (line === "PENUP") { setAngle(FW.zAngleUp); return; }
+        if (line === "PENDOWN") { setAngle(FW.zAngleDown); return; }
         line = line.split(/[ \t]+/).filter((w) => {
           if (w === "G90") { abs = true; return false; }
           if (w === "G91") { abs = false; return false; }
@@ -176,10 +193,10 @@
       return st;
     }
 
-    return { FW, PEN_MOVE_MS, fwMoveTimeUs, estimateJob, normalizeJobLine: (line) => normalizeJobLine(line, FW) };
+    return { FW, PEN_MOVE_MS, fwMoveTimeUs, estimateJob, normalizeJobLine: (line, onWarn) => normalizeJobLine(line, FW, onWarn) };
   }
 
-  const FirmwareModel = { create, fwParm, toFloatArduino, arduinoConstrain, normalizeJobLine };
+  const FirmwareModel = { create, fwParm, toFloatArduino, arduinoConstrain, normalizeJobLine, PEN_UP_Z, PEN_DOWN_Z };
   if (typeof module !== "undefined" && module.exports) module.exports = FirmwareModel;
   else root.FirmwareModel = FirmwareModel;
 })(typeof self !== "undefined" ? self : this);

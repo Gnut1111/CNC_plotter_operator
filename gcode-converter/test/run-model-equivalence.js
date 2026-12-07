@@ -12,7 +12,10 @@ const baseline = JSON.parse(fs.readFileSync(path.join(DIR, "estimate-baseline.js
 let n = 0;
 for (const [file, want] of Object.entries(baseline)) {
   const text = fs.readFileSync(path.join(DIR, "gcode", file), "utf8");
-  assert.deepStrictEqual(C.estimateJob(text, C.DEFAULTS), want.estimate, `estimateJob lệch: ${file}`);
+  // warnings: trường thêm sau (cảnh báo chuẩn hóa dòng của job MQTT), job HTTP luôn rỗng
+  const { warnings, ...est } = C.estimateJob(text, C.DEFAULTS);
+  assert.deepStrictEqual(warnings, [], `estimateJob cảnh báo ở chế độ HTTP: ${file}`);
+  assert.deepStrictEqual(est, want.estimate, `estimateJob lệch: ${file}`);
   assert.deepStrictEqual(C.analyzeGcode(text, {}).est, want.analyze, `analyzeGcode lệch: ${file}`);
   n++;
 }
