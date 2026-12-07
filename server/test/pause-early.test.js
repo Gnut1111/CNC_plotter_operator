@@ -194,6 +194,13 @@ test("Command confirmation, lost connection and inspection cover a job end to en
   assert.equal(completed.needs_inspection, 0);
   assert.ok((await details(user, job.id)).events.some((e) => e.event === "CONTROL_TIMEOUT"));
 
+  const incomplete = await enqueue();
+  await waitStatus(user, incomplete.id, "SENDING");
+  await status({ state: "IDLE", jobId: incomplete.id, event: "FILE_ERROR", error: "TIMEOUT" });
+  const sendFailed = await waitStatus(user, incomplete.id, "FAILED");
+  assert.equal(sendFailed.error, "Máy chưa nhận đủ bản vẽ. Hãy gửi lại khi máy sẵn sàng.");
+  assert.ok((await details(user, incomplete.id)).events.some((e) => e.event === "FILE_ERROR" && e.detail === "TIMEOUT"));
+
   // Reset giữa phiên: phiên sau bị giữ lại đến khi quản trị viên xác nhận.
   const interrupted = await enqueue();
   await waitStatus(user, interrupted.id, "SENDING");
@@ -204,7 +211,7 @@ test("Command confirmation, lost connection and inspection cover a job end to en
   await status({ state: "IDLE", jobId: null, event: "READY" });
   const failed = await waitStatus(user, interrupted.id, "FAILED");
   assert.equal(failed.needs_inspection, 1);
-  assert.match(failed.error, /gốc tọa độ X\/Y/);
+  assert.match(failed.error, /kiểm tra giấy.*vẽ từ đầu/);
   assert.equal((await details(user, queued.id)).job.status, "QUEUED");
   assert.equal((await inspect()).status, 200);
   await waitStatus(user, queued.id, "SENDING");

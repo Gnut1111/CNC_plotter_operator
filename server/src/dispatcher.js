@@ -154,7 +154,15 @@ function onMachineEvent(machineId, msg) {
   if (job && !FINAL.includes(job.status)) {
     switch (msg.event) {
       case "FILE_OK": logEvent(jobId, "FILE_OK"); break;
-      case "FILE_ERROR": setJob(jobId, { status: "FAILED", error: `Máy báo lỗi file: ${msg.error || "CRC"}` }, "FILE_ERROR"); break;
+      case "FILE_ERROR": {
+        const code = msg.error || "CRC";
+        const incomplete = code === "TIMEOUT" || code.startsWith("MISSING_CHUNK ");
+        const error = incomplete
+          ? "Máy chưa nhận đủ bản vẽ. Hãy gửi lại khi máy sẵn sàng."
+          : `Máy báo lỗi file: ${code}`;
+        setJob(jobId, { status: "FAILED", error }, "FILE_ERROR", incomplete ? code : error);
+        break;
+      }
       case "JOB_READY": setJob(jobId, { status: "READY" }, "JOB_READY"); break;
       case "JOB_DONE": setJob(jobId, { status: "COMPLETED", progress: 100 }, "JOB_DONE"); break;
       case "CANCELLED": setJob(jobId, { status: "CANCELLED" }, "CANCELLED"); break;
@@ -186,7 +194,7 @@ function onMachineEvent(machineId, msg) {
     // Explicit empty device state after the previous job was active.
     db.prepare("UPDATE machines SET needs_inspection = 1 WHERE id = ?").run(machineId);
     setJob(active.id, {
-      status: "FAILED", error: "Máy báo rảnh nhưng chưa xác nhận phiên đã kết thúc. Nhờ người tại máy kiểm tra bản vẽ, giấy và gốc tọa độ X/Y trước khi mở lại hàng đợi.",
+      status: "FAILED", error: "Bản vẽ bị gián đoạn. Hàng đợi tạm dừng để người tại máy kiểm tra giấy. Khi máy sẵn sàng, hãy gửi lại bản vẽ để vẽ từ đầu.",
     }, "JOB_INTERRUPTED");
     return;
   }
