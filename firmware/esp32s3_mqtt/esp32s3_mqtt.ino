@@ -13,10 +13,15 @@
      core 0 : Wi-Fi STA, MQTT (mqttTask), servo, job, lệnh, USB serial
      core 1 : CHỈ motionTask — parser G-code + phát xung bước (busy-wait).
 
-   Trạng thái hiện tại (Giai đoạn 2, bước 1): CHỈ có lớp MQTT — kết nối broker,
-   LWT, nhịp tim, hàng đợi sự kiện, log khoảng hở nhịp tim. Máy luôn báo
-   state "BOOT" nên server không giao job. Chưa có state machine, chưa nhận file.
-   Lệnh tay qua USB Serial (G-code, "STOP") vẫn chạy như bản HTTP.
+   Core 0 làm thêm so với bản HTTP (logic thuần nằm trong job_logic.h):
+     - state machine §5: IDLE → RECEIVING → READY → DRAWING ⇄ PAUSED → IDLE, HOMING, ERROR
+     - nhận gói file base64 + CRC32 vào PSRAM, kiểm cả file, quét trước FILE_OK
+       (G91_NOT_ALLOWED, OUT_OF_BOUNDS theo WORK_AREA_*)
+     - chuẩn hóa từng dòng job (normalizeJobLine), tiến độ theo byte của file GỐC
+     - job MQTT không tự chạy G28; luôn nâng bút khi xong / hủy / tạm dừng / lỗi
+     - lệnh có jobId không khớp job đang chạy → CMD_REJECTED, không thực hiện
+   Lệnh tay qua USB Serial (G-code, "STOP") vẫn chạy như bản HTTP khi máy rảnh.
+   "STOP" qua USB trong lúc vẽ → ERROR "STOPPED_LOCALLY" (cần HOME).
 
    Biên dịch: xem firmware/esp32s3_mqtt/README.md (FQBN, bảng phân vùng).
    Thư viện: "MQTT" của Joel Gaehwiler (256dpi/arduino-mqtt) 2.6.x.
@@ -34,6 +39,11 @@
 #include <freertos/task.h>
 #include <freertos/queue.h>
 #include <freertos/semphr.h>
+#include <stdarg.h>
+#include "esp_rom_crc.h"            // esp_rom_crc32_le — CRC32 IEEE như zlib (§4)
+#include "esp_timer.h"
+#include "job_logic.h"              // logic thuần core 0, kiểm bằng tools/check-job-logic.js
+#include "sm_types.h"
 
 /* ================================================================
    BÍ MẬT — chỉ nằm trong secrets.h (không commit, xem secrets.example.h)
@@ -677,15 +687,18 @@ bool claimBusy() {
 }
 
 /* ================================================================
-   LỚP MQTT (core 0)
-   - Chỉ mqttTask được gọi vào đối tượng MQTTClient (thư viện không an toàn đa luồng).
-   - Task khác gửi sự kiện bằng postEvent(): chỉ chép JSON vào evtQueue rồi return
-     ngay, không chờ mạng → gcodeTask không bao giờ bị mạng chặn, kể cả khi mất kết nối.
-   - Mất kết nối: sự kiện nằm lại trong evtQueue và được gửi bù theo đúng thứ tự khi
-     kết nối lại (lấy ra khỏi hàng chỉ sau khi publish thành công).
-   - publish QoS 1 chờ PUBACK tối đa MQTT_CMD_TIMEOUT_MS; chỉ chặn mqttTask.
+   LỚP MQTT + STATE MACHINE (core 0) — docs/mqtt-protocol.md
+   - mqttTask: Wi-Fi, kết nối broker, nhịp tim, gửi hàng sự kiện. Chỉ task này gọi vào
+     MQTTClient (thư viện không an toàn đa luồng). Gói file được giải mã + kiểm CRC ngay
+     trong callback (vài trăm µs) và ghi thẳng vào gJobBuf (PSRAM).
+   - smTask: mọi chuyển trạng thái có chuyển động (vẽ, tạm dừng, hủy, về gốc). Nhận lệnh
+     qua ctlQueue, đẩy dòng sang core 1 qua queueLine như gcodeTask của bản HTTP.
+   - postEvent(): task nào cũng gọi được, chỉ chép JSON vào evtQueue rồi return. Mất kết
+     nối: bản tin nằm lại trong hàng và được gửi bù theo thứ tự (xóa khỏi hàng chỉ sau khi
+     publish thành công). Bản tin chỉ báo tiến độ thì bỏ khi đang mất kết nối.
+   - Trạng thái chung (smState, smJobId, rx…) chỉ đổi khi giữ smMutex, giữ rất ngắn.
    ================================================================ */
-#define MQTT_KEEPALIVE_S      30       // docs/mqtt-protocol.md §1
+#define MQTT_KEEPALIVE_S      30       // §1
 #define MQTT_CMD_TIMEOUT_MS   2000     // chờ CONNACK/PUBACK/SUBACK
 #define MQTT_TCP_TIMEOUT_MS   3000     // TCP connect + ghi socket
 #define MQTT_READ_BUF         8192     // gói file: base64(2048 B) ≈ 2.8 KB + JSON
@@ -694,29 +707,50 @@ bool claimBusy() {
 #define HB_GAP_WARN_MS        10000    // khoảng hở nhịp tim quá mức này là lỗi cần báo
 #define EVT_QUEUE_LEN         32
 #define EVT_JSON_MAX          384
+#define CTL_QUEUE_LEN         8
 #define RECONNECT_MIN_MS      1000
 #define RECONNECT_MAX_MS      30000
 #define MQTT_STATS_MS         60000    // in thống kê ra Serial
+#define RX_TIMEOUT_MS         30000    // §4: không nhận đủ gói sau 30 s (tính từ START_JOB)
+#define PROGRESS_STEP         2.0f     // §5: gửi progress mỗi khi tăng ≥ 2 %
 
 static const char LWT_PAYLOAD[] = "{\"state\":\"OFFLINE\",\"event\":\"LWT\"}";
+static const char* const STATE_NAMES[] = { "BOOT", "HOMING", "IDLE", "RECEIVING", "READY", "DRAWING", "PAUSED", "ERROR" };
 
 WiFiClient netClient;
 MQTTClient mqtt(MQTT_READ_BUF, MQTT_WRITE_BUF);
 static char tStatus[64], tCmd[64], tFile[64];
 
-struct EvtMsg { char json[EVT_JSON_MAX]; };
+struct EvtMsg { bool droppable; char json[EVT_JSON_MAX]; };
 QueueHandle_t evtQueue;
+QueueHandle_t ctlQueue;
+SemaphoreHandle_t smMutex;
+TaskHandle_t smTaskH = nullptr;
+static volatile bool gMqttUp = false;
 
-/* Trạng thái giao thức. Bước này chưa có state machine: luôn "BOOT", jobId null. */
-volatile const char* gProtoState = "BOOT";
-volatile int32_t     gProtoJobId = -1;      // < 0 → null
+/* ---- trạng thái giao thức (đổi khi giữ smMutex) ---- */
+static volatile uint8_t  smState    = ST_BOOT;
+static volatile uint32_t smJobId    = 0;        // 0 = null
+static volatile float    smProgress = -1.0f;    // < 0: không gửi
+static volatile bool     smPauseReq = false;    // PAUSE tới khi đang RECEIVING (§3, quyết định C3)
+struct RxState { uint32_t size, chunks, crc, nextSeq, len, crcAcc, startMs; };
+static RxState rx;
+
+/* ---- điểm tiếp tục sau PAUSE (chỉ smTask dùng) ---- */
+static size_t resumePos   = 0;
+static int    pausedAngle = Z_ANGLE_UP;
+
+static JobLogicCfg gJl;
 
 /* Đo nhịp tim (đọc từ Serial) */
 static uint32_t hbLastOk = 0, hbMaxGap = 0, hbMaxGapRunning = 0;
 static uint32_t mqttConnects = 0, evtDropped = 0;
 
-/* setStatus: bản HTTP đẩy chuỗi này lên WebSocket. Ở đây chỉ lưu + in Serial;
-   trạng thái gửi server là gProtoState (state machine ở bước sau). */
+static inline void smLock()   { xSemaphoreTake(smMutex, portMAX_DELAY); }
+static inline void smUnlock() { xSemaphoreGive(smMutex); }
+static inline unsigned long long uptimeMs() { return (unsigned long long)(esp_timer_get_time() / 1000); }
+
+/* setStatus: bản HTTP đẩy chuỗi này lên WebSocket (cmdTask vẫn gọi). Ở đây chỉ in Serial. */
 void setStatus(const String& s) {
   if (xSemaphoreTake(statusMutex, pdMS_TO_TICKS(200)) != pdTRUE) return;
   bool changed = (s != gStatus);
@@ -725,43 +759,474 @@ void setStatus(const String& s) {
   if (changed) Serial.println("[status] " + s);
 }
 
-/* Dựng JSON trạng thái theo §5. Không có "ts": máy không có đồng hồ thời gian thực
-   và server không dùng trường này. */
-static int buildStatus(char* buf, size_t n, const char* state, int32_t jobId, const char* event) {
-  char jid[16], ev[48];
-  if (jobId < 0) strcpy(jid, "null"); else snprintf(jid, sizeof(jid), "%ld", (long)jobId);
-  if (!event) strcpy(ev, "null"); else snprintf(ev, sizeof(ev), "\"%s\"", event);
-  return snprintf(buf, n, "{\"state\":\"%s\",\"jobId\":%s,\"event\":%s}", state, jid, ev);
+static void jsonAppend(char* buf, size_t n, size_t* k, const char* fmt, ...) {
+  if (*k >= n) return;
+  va_list ap; va_start(ap, fmt);
+  int w = vsnprintf(buf + *k, n - *k, fmt, ap);
+  va_end(ap);
+  if (w > 0) *k = (*k + (size_t)w < n) ? *k + (size_t)w : n;
 }
 
-/* Gọi được từ mọi task core 0. Không chờ: hàng đầy → bỏ và đếm (in ra Serial). */
-bool postEvent(const char* json) {
+/* Dựng bản tin §5. jobId 0 → null; progress < 0 → không gửi. Không có "ts" (máy không có
+   đồng hồ thực, quyết định C1); có "up" = mili giây từ lúc khởi động để server nhận ra máy
+   đã khởi động lại. caps chỉ có trong bản tin READY. */
+static int buildStatus(char* buf, size_t n, uint8_t state, uint32_t jobId, float progress,
+                       const char* event, const char* error, bool caps) {
+  size_t k = 0;
+  jsonAppend(buf, n, &k, "{\"state\":\"%s\",\"jobId\":", STATE_NAMES[state]);
+  if (jobId) jsonAppend(buf, n, &k, "%lu", (unsigned long)jobId); else jsonAppend(buf, n, &k, "null");
+  if (progress >= 0) jsonAppend(buf, n, &k, ",\"progress\":%.1f", (double)progress);
+  if (event) jsonAppend(buf, n, &k, ",\"event\":\"%s\"", event); else jsonAppend(buf, n, &k, ",\"event\":null");
+  if (error) {
+    jsonAppend(buf, n, &k, ",\"error\":\"");
+    for (const char* p = error; *p && k + 3 < n; p++) {
+      if (*p == '"' || *p == '\\') buf[k++] = '\\';
+      buf[k++] = ((unsigned char)*p < 0x20) ? ' ' : *p;
+    }
+    buf[k < n ? k : n - 1] = '\0';
+    jsonAppend(buf, n, &k, "\"");
+  }
+  if (caps) jsonAppend(buf, n, &k, ",\"caps\":{\"homing\":\"soft\",\"limits\":%s,\"estop\":%s,\"area\":[%d,%d],\"fw\":\"%s\"}",
+                       ENABLE_ENDSTOPS ? "true" : "false", ENABLE_ENDSTOPS ? "true" : "false",
+                       (int)WORK_AREA_X_MM, (int)WORK_AREA_Y_MM, FW_VERSION);
+  jsonAppend(buf, n, &k, ",\"up\":%llu}", uptimeMs());
+  return (int)k;
+}
+
+/* Gọi được từ mọi task core 0. Không chờ: hàng đầy → bỏ và đếm. */
+static bool postEvent(const char* json, bool droppable) {
+  if (droppable && !gMqttUp) return false;
   EvtMsg m;
   size_t n = strlen(json);
-  if (n >= EVT_JSON_MAX) { Serial.println("[mqtt] su kien qua dai, bo"); return false; }
+  if (n >= EVT_JSON_MAX) { Serial.println("[mqtt] ban tin qua dai, bo"); return false; }
+  m.droppable = droppable;
   memcpy(m.json, json, n + 1);
   if (xQueueSend(evtQueue, &m, 0) != pdTRUE) {
     evtDropped++;
-    Serial.println("[mqtt] CANH BAO: hang su kien day, bo 1 su kien");
+    Serial.println("[mqtt] CANH BAO: hang su kien day, bo 1 ban tin");
     return false;
   }
   return true;
 }
 
-static bool publishStatus(const char* json) {
-  return mqtt.publish(tStatus, json, (int)strlen(json), false, 1);
+/* Bản tin với giá trị cho sẵn (dùng khi đang giữ smMutex hoặc cần jobId khác job hiện tại) */
+static void emitRaw(uint8_t state, uint32_t jobId, float progress, const char* event, const char* error, bool caps, bool droppable) {
+  char buf[EVT_JSON_MAX];
+  buildStatus(buf, sizeof(buf), state, jobId, progress, event, error, caps);
+  Serial.printf("[sm] -> %s\n", buf);
+  postEvent(buf, droppable);
 }
 
-/* Bản tin tới từ server. Bước này chỉ ghi log; xử lý lệnh/gói file ở bước state machine.
-   Chạy trong mqttTask (bên trong mqtt.loop()) → không được gọi publish ở đây. */
-void onMqttMessage(MQTTClient*, char topic[], char bytes[], int length) {
-  if (strcmp(topic, tCmd) == 0) {
-    Serial.printf("[mqtt] cmd (%d B): %.*s\n", length, length > 160 ? 160 : length, bytes);
-  } else if (strcmp(topic, tFile) == 0) {
-    Serial.printf("[mqtt] file (%d B) — chua xu ly o buoc nay\n", length);
-  } else {
-    Serial.printf("[mqtt] topic la %s (%d B)\n", topic, length);
+/* Bản tin theo trạng thái hiện tại */
+static void emitNow(const char* event, const char* error, bool droppable) {
+  smLock();
+  uint8_t s = smState; uint32_t j = smJobId; float p = smProgress;
+  smUnlock();
+  emitRaw(s, j, p, event, error, false, droppable);
+}
+
+static void setState(uint8_t s, uint32_t jobId, float progress) {
+  smLock(); smState = s; smJobId = jobId; smProgress = progress; smUnlock();
+}
+
+/* Về IDLE sau một phiên: §5 "Khi máy rảnh, gửi rõ jobId: null" */
+static void toIdle() {
+  setState(ST_IDLE, 0, -1.0f);
+  smLock(); smPauseReq = false; smUnlock();
+  gJobLen = 0;
+  gRunning = false;
+  emitNow(nullptr, nullptr, false);
+}
+
+/* Lệnh không thực hiện (sai jobId, sai trạng thái…): phát sự kiện nói rõ, không làm gì (quyết định C2) */
+static void rejectCmd(const CtlMsg& m, const char* reason) {
+  char err[96];
+  if (m.hasJobId) snprintf(err, sizeof(err), "%s jobId=%lu: %s", m.name, (unsigned long)m.jobId, reason);
+  else            snprintf(err, sizeof(err), "%s: %s", m.name, reason);
+  emitNow("CMD_REJECTED", err, false);
+}
+
+/* ================================================================
+   NHẬN FILE (gọi trong callback MQTT, tức mqttTask)
+   ================================================================ */
+/* Đang giữ smMutex. Hủy nhận file: FILE_ERROR kèm jobId rồi IDLE. */
+static void failRxLocked(uint32_t jobId, const char* err) {
+  smState = ST_IDLE; smJobId = 0; smProgress = -1.0f; smPauseReq = false;
+  gJobLen = 0;
+  gRunning = false;
+  emitRaw(ST_IDLE, jobId, -1.0f, "FILE_ERROR", err, false, false);
+  emitRaw(ST_IDLE, 0, -1.0f, nullptr, nullptr, false, false);
+}
+
+static void onChunk(const char* s, int n) {
+  uint32_t jobId, seq, crc;
+  JlJsonVal d = jl_jsonGet(s, n, "data");
+  if (!jl_jsonU32(s, n, "jobId", &jobId) || !jl_jsonU32(s, n, "seq", &seq) || !jl_jsonU32(s, n, "crc32", &crc) || d.type != 's') {
+    Serial.println("[rx] goi file thieu truong, bo");
+    return;
   }
+  bool done = false;
+  char err[48];
+  smLock();
+  if (smState != ST_RECEIVING || jobId != smJobId) { smUnlock(); return; }   // gói cũ / của job khác
+  if (seq < rx.nextSeq) { smUnlock(); return; }                                // gửi lại (QoS 1): bỏ
+  if (seq > rx.nextSeq) {
+    snprintf(err, sizeof(err), "MISSING_CHUNK %lu", (unsigned long)rx.nextSeq);
+    failRxLocked(jobId, err);
+    smUnlock();
+    return;
+  }
+  size_t room = rx.size - rx.len;
+  if (room > gJobCap - rx.len) room = gJobCap - rx.len;
+  uint8_t* dst = (uint8_t*)gJobBuf + rx.len;
+  long got = jl_b64decode(d.p, d.n, dst, room);
+  if (got < 0) {
+    snprintf(err, sizeof(err), "BAD_CHUNK %lu", (unsigned long)seq);
+    failRxLocked(jobId, err);
+  } else if (esp_rom_crc32_le(0, dst, (uint32_t)got) != crc) {
+    snprintf(err, sizeof(err), "CRC_MISMATCH %lu", (unsigned long)seq);
+    failRxLocked(jobId, err);
+  } else {
+    rx.crcAcc = esp_rom_crc32_le(rx.crcAcc, dst, (uint32_t)got);
+    rx.len += (uint32_t)got;
+    rx.nextSeq++;
+    done = (rx.nextSeq == rx.chunks);
+  }
+  smUnlock();
+  if (done) {
+    CtlMsg m; memset(&m, 0, sizeof(m));
+    m.type = CTL_RX_DONE; m.hasJobId = true; m.jobId = jobId;
+    strcpy(m.name, "RX_DONE");
+    if (xQueueSend(ctlQueue, &m, pdMS_TO_TICKS(100)) != pdTRUE) Serial.println("[rx] ctlQueue day!");
+  }
+}
+
+/* Bản tin tới từ server. Chạy trong mqttTask (bên trong mqtt.loop()) → không publish ở đây. */
+void onMqttMessage(MQTTClient*, char topic[], char bytes[], int length) {
+  if (strcmp(topic, tFile) == 0) { onChunk(bytes, length); return; }
+  if (strcmp(topic, tCmd) != 0) return;
+  Serial.printf("[mqtt] cmd (%d B): %.*s\n", length, length > 160 ? 160 : length, bytes);
+  CtlMsg m; memset(&m, 0, sizeof(m));
+  JlJsonVal c = jl_jsonGet(bytes, length, "cmd");
+  if (c.type != 's') { Serial.println("[mqtt] cmd khong co truong \"cmd\", bo"); return; }
+  size_t nl = c.n < sizeof(m.name) - 1 ? c.n : sizeof(m.name) - 1;
+  memcpy(m.name, c.p, nl); m.name[nl] = '\0';
+  m.hasJobId = jl_jsonU32(bytes, length, "jobId", &m.jobId) && m.jobId > 0;
+  if      (!strcmp(m.name, "START_JOB")) m.type = CTL_START_JOB;
+  else if (!strcmp(m.name, "PAUSE"))     m.type = CTL_PAUSE;
+  else if (!strcmp(m.name, "RESUME"))    m.type = CTL_RESUME;
+  else if (!strcmp(m.name, "CANCEL"))    m.type = CTL_CANCEL;
+  else if (!strcmp(m.name, "HOME"))      m.type = CTL_HOME;
+  else                                   m.type = CTL_OTHER;
+  if (m.type == CTL_START_JOB)
+    m.startOk = jl_jsonU32(bytes, length, "size", &m.size) && jl_jsonU32(bytes, length, "chunks", &m.chunks)
+             && jl_jsonU32(bytes, length, "crc32", &m.crc);
+  // CANCEL đúng job đang vẽ: dừng NGAY (doStop gọi được từ mọi task). smTask có thể đang kẹt
+  // trong queueLine chờ một dòng dài; phần còn lại (nâng bút, CANCELLED, IDLE) do smTask làm.
+  if (m.type == CTL_CANCEL && m.hasJobId) {
+    smLock();
+    bool hit = (smState == ST_DRAWING && smJobId == m.jobId);
+    smUnlock();
+    if (hit) doStop();
+  }
+  if (xQueueSend(ctlQueue, &m, pdMS_TO_TICKS(100)) != pdTRUE) Serial.println("[mqtt] ctlQueue day, bo lenh!");
+}
+
+/* ================================================================
+   VẼ (smTask)
+   ================================================================ */
+static void normWarn(void*, const char* msg) { Serial.printf("[job] canh bao: %s\n", msg); }
+
+/* Lệnh tới trong lúc vẽ. Trả việc vòng vẽ phải làm; lệnh khác xử lý ngay. */
+static JobAct pollCtl(uint32_t jobId) {
+  CtlMsg m;
+  while (xQueueReceive(ctlQueue, &m, 0) == pdTRUE) {
+    switch (m.type) {
+      case CTL_PAUSE:
+        if (m.hasJobId && m.jobId == jobId) return ACT_PAUSE;
+        rejectCmd(m, "JOB_MISMATCH"); break;
+      case CTL_CANCEL:
+        if (m.hasJobId && m.jobId == jobId) return ACT_CANCEL;
+        rejectCmd(m, "JOB_MISMATCH"); break;
+      case CTL_RESUME:
+        if (!(m.hasJobId && m.jobId == jobId)) rejectCmd(m, "JOB_MISMATCH");
+        break;                                    // đang vẽ rồi: bỏ qua
+      case CTL_START_JOB:
+        if (m.hasJobId && m.jobId != jobId) emitRaw(ST_DRAWING, m.jobId, -1.0f, "FILE_ERROR", "BUSY (DRAWING)", false, false);
+        break;                                    // trùng job đang vẽ: bản gửi lại, bỏ qua
+      case CTL_RX_DONE: break;                    // cũ
+      default: rejectCmd(m, "NOT_ALLOWED_IN_DRAWING"); break;
+    }
+  }
+  return ACT_NONE;
+}
+
+/* Xếp một dòng sang core 1, xử lý lệnh trước. ACT_NONE = đã xếp. */
+static JobAct feedLine(const char* l, uint32_t endPos, uint32_t jobId) {
+  JobAct a = pollCtl(jobId);
+  if (a) return a;
+  if (queueLine(String(l), endPos, SRC_WEB)) return ACT_NONE;
+  // queueLine thất bại: STOP (CANCEL từ server gọi doStop trước rồi mới gửi lệnh) hoặc hết giờ chờ hostMutex
+  for (int i = 0; i < 6; i++) {
+    a = pollCtl(jobId);
+    if (a) return a;
+    vTaskDelay(pdMS_TO_TICKS(50));
+  }
+  return gStopFlag ? ACT_LOCAL_STOP : ACT_FAULT;
+}
+
+static void updateProgress(size_t total, float* lastSent) {
+  float p = total ? (float)gJobDonePos * 100.0f / (float)total : 0.0f;
+  if (p > 100.0f) p = 100.0f;
+  p = floorf(p * 10.0f) / 10.0f;
+  smLock(); smProgress = p; smUnlock();
+  if (p >= *lastSent + PROGRESS_STEP) { *lastSent = p; emitNow(nullptr, nullptr, true); }
+}
+
+/* Chờ core 1 chạy xong mọi dòng đã xếp. Trả ACT khác 0 nếu có lệnh/STOP xen vào. */
+static JobAct waitIdleOrAct(uint32_t jobId, size_t total, float* lastSent) {
+  while (gDone != gQueued) {
+    JobAct a = pollCtl(jobId);
+    if (a) return a;
+    if (total) updateProgress(total, lastSent);
+    vTaskDelay(pdMS_TO_TICKS(20));
+  }
+  if (gStopFlag) {
+    for (int i = 0; i < 6; i++) { JobAct a = pollCtl(jobId); if (a) return a; vTaskDelay(pdMS_TO_TICKS(50)); }
+    return ACT_LOCAL_STOP;
+  }
+  return ACT_NONE;
+}
+
+/* Dừng mọi chuyển động, nâng bút, chờ servo xong. */
+static void stopAndLift() {
+  doStop();
+  waitMotionIdle();
+  gStopFlag = false;
+  queueLine("PENUP", 0, SRC_WEB);
+  waitMotionIdle();
+}
+
+static void doCancel() {
+  uint32_t jobId = smJobId;
+  stopAndLift();
+  // §5: ESP chỉ phát CANCELLED sau khi đã dừng và nâng bút
+  emitNow("CANCELLED", nullptr, false);
+  Serial.printf("[job] %lu da huy\n", (unsigned long)jobId);
+  toIdle();
+}
+
+/* Lỗi trong lúc vẽ (không có E-Stop/công tắc: STOP tại máy qua USB, lỗi xếp dòng). */
+static void doError(const char* err) {
+  stopAndLift();
+  smLock(); smState = ST_ERROR; uint32_t j = smJobId; float p = smProgress; smUnlock();
+  emitRaw(ST_ERROR, j, p, "ERROR", err, false, false);      // kèm jobId → server đánh dấu phiên FAILED
+  setState(ST_ERROR, 0, -1.0f);
+  gJobLen = 0;
+  gRunning = false;                                         // cho phép lệnh tay qua USB để xử lý tại máy
+  emitNow(nullptr, nullptr, false);
+  Serial.printf("[job] LOI: %s — gui HOME de ve IDLE\n", err);
+}
+
+/* PAUSE: bỏ các dòng đã xếp mà chưa chạy, để dòng đang chạy chạy xong, nhớ chỗ, nâng bút. */
+static void doPause(uint32_t jobId) {
+  if (xSemaphoreTake(hostMutex, pdMS_TO_TICKS(1500)) == pdTRUE) {
+    MotionCmd c;
+    uint32_t dropped = 0;
+    while (xQueueReceive(motionQueue, &c, 0) == pdTRUE) { gQueued = gQueued - 1; dropped++; }
+    xSemaphoreGive(hostMutex);
+    Serial.printf("[job] PAUSE: bo %lu dong da xep, cho dong dang chay\n", (unsigned long)dropped);
+  }
+  float dummy = 1e9f;
+  JobAct a;
+  do { a = waitIdleOrAct(jobId, 0, &dummy); } while (a == ACT_PAUSE);   // PAUSE gửi trùng: bỏ qua
+  if (a == ACT_CANCEL) { doCancel(); return; }
+  if (a == ACT_LOCAL_STOP || a == ACT_FAULT) { doError(a == ACT_LOCAL_STOP ? "STOPPED_LOCALLY" : "QUEUE_TIMEOUT"); return; }
+  resumePos   = gJobDonePos;            // byte sau dòng cuối cùng ĐÃ chạy
+  pausedAngle = zTargetAngle;
+  queueLine("PENUP", 0, SRC_WEB);
+  waitMotionIdle();
+  smLock(); smState = ST_PAUSED; smUnlock();
+  emitNow(nullptr, nullptr, false);
+  Serial.printf("[job] PAUSED tai byte %u, goc but %d\n", (unsigned)resumePos, pausedAngle);
+}
+
+/* Vẽ từ startPos (byte trong file gốc). restoreAngle: góc bút trước khi tạm dừng. */
+static void runJob(size_t startPos, int restoreAngle) {
+  const size_t total = gJobLen;
+  const uint32_t jobId = smJobId;
+  gStopFlag = false;
+  if (startPos == 0) gJobDonePos = 0;
+  float lastSent = -PROGRESS_STEP;
+  smLock(); smState = ST_DRAWING; smProgress = total ? (float)gJobDonePos * 100.0f / total : 0.0f; smUnlock();
+  emitNow(nullptr, nullptr, false);
+
+  // Trạng thái chuẩn hóa tại startPos: chạy lại bộ chuẩn hóa trên các dòng đã chạy
+  JobNormState st; jl_newJobState(&st);
+  char line[JL_LINE_MAX], norm[JL_LINE_MAX];
+  size_t pos = 0, endPos = 0;
+  while (pos < startPos && jl_nextLine(gJobBuf, total, &pos, line, sizeof(line), &endPos))
+    jl_normalize(line, norm, sizeof(norm), &st, &gJl, nullptr, nullptr);
+  pos = startPos;
+
+  JobAct a = ACT_NONE;
+  // feedRate/rapidRate do bộ chuẩn hóa lo; absMode/mmMode của core 1 giữ qua các job → đặt lại.
+  if (startPos == 0) a = feedLine("G21 G90", 0, jobId);
+  if (!a && restoreAngle != Z_ANGLE_UP) {
+    char pen[16];
+    if (restoreAngle == Z_ANGLE_DOWN) strcpy(pen, "PENDOWN"); else snprintf(pen, sizeof(pen), "Z%d", restoreAngle);
+    a = feedLine(pen, 0, jobId);
+  }
+  while (!a && jl_nextLine(gJobBuf, total, &pos, line, sizeof(line), &endPos)) {
+    const char* q = jl_normalize(line, norm, sizeof(norm), &st, &gJl, normWarn, nullptr);
+    a = feedLine(q, (uint32_t)endPos, jobId);
+    if (!a) updateProgress(total, &lastSent);
+  }
+  if (!a) a = waitIdleOrAct(jobId, total, &lastSent);
+  if (!a) a = feedLine("PENUP", 0, jobId);        // quyết định 8: luôn nâng bút ở cuối job, không G28
+  if (!a) a = waitIdleOrAct(jobId, 0, &lastSent);
+
+  switch (a) {
+    case ACT_PAUSE:      doPause(jobId); return;
+    case ACT_CANCEL:     doCancel(); return;
+    case ACT_LOCAL_STOP: doError("STOPPED_LOCALLY"); return;
+    case ACT_FAULT:      doError("QUEUE_TIMEOUT"); return;
+    default: break;
+  }
+  smLock(); smProgress = 100.0f; smUnlock();
+  emitNow("JOB_DONE", nullptr, false);            // §5: sự kiện kết thúc kèm mã phiên TRƯỚC bản tin IDLE
+  Serial.printf("[job] %lu xong\n", (unsigned long)jobId);
+  toIdle();
+}
+
+/* ================================================================
+   SM TASK — ghim core 0
+   ================================================================ */
+static void startJob(const CtlMsg& m) {
+  if (!m.hasJobId) { Serial.println("[sm] START_JOB thieu jobId, bo"); return; }
+  smLock(); uint8_t s = smState; uint32_t cur = smJobId; smUnlock();
+  if (cur == m.jobId && s != ST_IDLE) return;     // bản gửi lại của job đang nhận/vẽ
+  if (s != ST_IDLE) {
+    char err[32]; snprintf(err, sizeof(err), "BUSY (%s)", STATE_NAMES[s]);
+    emitRaw(s, m.jobId, -1.0f, "FILE_ERROR", err, false, false);
+    return;
+  }
+  const char* bad = nullptr;
+  if (!m.startOk || m.size == 0 || m.chunks == 0 || m.chunks > m.size) bad = "BAD_START_JOB";
+  else if (m.size > gJobCap) bad = "TOO_LARGE";
+  if (bad) { emitRaw(ST_IDLE, m.jobId, -1.0f, "FILE_ERROR", bad, false, false); return; }
+  if (!claimBusy()) { emitRaw(ST_IDLE, m.jobId, -1.0f, "FILE_ERROR", "BUSY (LOCAL)", false, false); return; }
+  gJobLen = 0;
+  smLock();
+  rx.size = m.size; rx.chunks = m.chunks; rx.crc = m.crc;
+  rx.nextSeq = 0; rx.len = 0; rx.crcAcc = 0; rx.startMs = millis();
+  smState = ST_RECEIVING; smJobId = m.jobId; smProgress = 0.0f; smPauseReq = false;
+  smUnlock();
+  Serial.printf("[rx] job %lu: %lu byte, %lu goi\n", (unsigned long)m.jobId, (unsigned long)m.size, (unsigned long)m.chunks);
+  emitNow(nullptr, nullptr, false);
+}
+
+/* Nhận đủ gói: kiểm cả file, quét, FILE_OK → READY/JOB_READY → DRAWING (hoặc PAUSED) */
+static void rxDone(const CtlMsg& m) {
+  smLock();
+  bool ok = (smState == ST_RECEIVING && smJobId == m.jobId);
+  uint32_t len = rx.len, size = rx.size, crc = rx.crcAcc, want = rx.crc;
+  smUnlock();
+  if (!ok) return;
+  const char* err = nullptr;
+  if (len != size) err = "SIZE_MISMATCH";
+  else if (crc != want) err = "FILE_CRC_MISMATCH";
+  if (!err) {
+    uint32_t t0 = millis();
+    JlScanResult r = jl_scanJob(gJobBuf, len, posX, posY, &gJl);
+    Serial.printf("[rx] quet file %lu ms\n", (unsigned long)(millis() - t0));
+    if (r.err == JL_SCAN_G91) { err = "G91_NOT_ALLOWED"; Serial.printf("[rx] G91 o dong job %d\n", r.lineNo); }
+    if (r.err == JL_SCAN_OOB) {
+      err = "OUT_OF_BOUNDS";
+      Serial.printf("[rx] ngoai vung %dx%d mm o dong job %d: X%.3f Y%.3f\n",
+                    (int)WORK_AREA_X_MM, (int)WORK_AREA_Y_MM, r.lineNo, (double)r.x, (double)r.y);
+    }
+  }
+  smLock();
+  if (smState != ST_RECEIVING || smJobId != m.jobId) { smUnlock(); return; }   // đã bị hủy trong lúc kiểm
+  if (err) { failRxLocked(m.jobId, err); smUnlock(); return; }
+  gJobLen = len;
+  smUnlock();
+  emitNow("FILE_OK", nullptr, false);
+  setState(ST_READY, m.jobId, 0.0f);
+  emitNow("JOB_READY", nullptr, false);
+  smLock(); bool pauseReq = smPauseReq; smPauseReq = false; smUnlock();
+  if (pauseReq) {
+    // Quyết định C3: PAUSE tới lúc đang nhận → nhận hết, FILE_OK, rồi PAUSED thay vì DRAWING.
+    // RESUME vẽ từ byte 0; chưa có dòng nào chạy nên bút đang nâng.
+    resumePos = 0; pausedAngle = Z_ANGLE_UP;
+    setState(ST_PAUSED, m.jobId, 0.0f);
+    emitNow(nullptr, nullptr, false);
+    return;
+  }
+  runJob(0, Z_ANGLE_UP);
+}
+
+static void doHome(const CtlMsg& m) {
+  if (!claimBusy()) { rejectCmd(m, "BUSY (LOCAL)"); return; }
+  gStopFlag = false;
+  setState(ST_HOMING, 0, -1.0f);
+  emitNow(nullptr, nullptr, false);
+  // Soft-home (không có công tắc hành trình): G28 của khối chuyển động = nâng bút, về (0,0) logic.
+  queueLine("G28", 0, SRC_WEB);
+  waitMotionIdle();
+  gStopFlag = false;
+  setState(ST_IDLE, 0, -1.0f);
+  gRunning = false;
+  emitRaw(ST_IDLE, 0, -1.0f, "READY", nullptr, true, false);
+}
+
+static void handleCtl(const CtlMsg& m) {
+  smLock(); uint8_t s = smState; uint32_t cur = smJobId; smUnlock();
+  bool mine = m.hasJobId && cur && m.jobId == cur;
+  switch (m.type) {
+    case CTL_START_JOB: startJob(m); break;
+    case CTL_RX_DONE:   rxDone(m); break;
+    case CTL_HOME:
+      if (s == ST_IDLE || s == ST_ERROR) doHome(m);
+      else rejectCmd(m, "NOT_IDLE");
+      break;
+    case CTL_PAUSE:
+      if (!mine) rejectCmd(m, "JOB_MISMATCH");
+      else if (s == ST_RECEIVING || s == ST_READY) { smLock(); smPauseReq = true; smUnlock(); Serial.println("[sm] PAUSE khi dang nhan: se dung o PAUSED"); }
+      break;                                        // PAUSED rồi: bỏ qua
+    case CTL_RESUME:
+      if (!mine) rejectCmd(m, "JOB_MISMATCH");
+      else if (s == ST_RECEIVING || s == ST_READY) { smLock(); smPauseReq = false; smUnlock(); }
+      else if (s == ST_PAUSED) runJob(resumePos, pausedAngle);
+      break;
+    case CTL_CANCEL:
+      if (!mine) rejectCmd(m, "JOB_MISMATCH");
+      else if (s == ST_RECEIVING || s == ST_READY) { emitNow("CANCELLED", nullptr, false); toIdle(); }
+      else if (s == ST_PAUSED) doCancel();
+      break;
+    default: rejectCmd(m, "UNKNOWN_CMD"); break;
+  }
+}
+
+void smTask(void*) {
+  CtlMsg m;
+  for (;;) {
+    if (xQueueReceive(ctlQueue, &m, pdMS_TO_TICKS(200)) == pdTRUE) handleCtl(m);
+    smLock();
+    if (smState == ST_RECEIVING && millis() - rx.startMs > RX_TIMEOUT_MS) {
+      Serial.printf("[rx] het %d s, moi nhan %lu/%lu goi\n", RX_TIMEOUT_MS / 1000, (unsigned long)rx.nextSeq, (unsigned long)rx.chunks);
+      failRxLocked(smJobId, "TIMEOUT");
+    }
+    smUnlock();
+  }
+}
+
+/* ================================================================
+   KẾT NỐI MQTT
+   ================================================================ */
+static bool publishStatus(const char* json) {
+  return mqtt.publish(tStatus, json, (int)strlen(json), false, 1);
 }
 
 static bool mqttConnect() {
@@ -782,12 +1247,12 @@ static bool mqttConnect() {
   return true;
 }
 
-/* Gửi bù sự kiện đang chờ, theo thứ tự. Peek → publish → chỉ xóa khi thành công. */
+/* Gửi bù bản tin đang chờ, theo thứ tự. Peek → publish → chỉ xóa khi thành công. */
 static void drainEvents() {
   EvtMsg m;
   while (mqtt.connected() && xQueuePeek(evtQueue, &m, 0) == pdTRUE) {
     if (!publishStatus(m.json)) {
-      Serial.printf("[mqtt] gui su kien that bai (lastError=%d), giu lai\n", (int)mqtt.lastError());
+      Serial.printf("[mqtt] gui ban tin that bai (lastError=%d), giu lai\n", (int)mqtt.lastError());
       return;
     }
     xQueueReceive(evtQueue, &m, 0);
@@ -795,8 +1260,9 @@ static void drainEvents() {
 }
 
 static void sendHeartbeat(uint32_t now) {
-  char buf[128];
-  buildStatus(buf, sizeof(buf), (const char*)gProtoState, gProtoJobId, "HEARTBEAT");
+  char buf[EVT_JSON_MAX];
+  smLock(); uint8_t s = smState; uint32_t j = smJobId; float p = smProgress; smUnlock();
+  buildStatus(buf, sizeof(buf), s, j, p, "HEARTBEAT", nullptr, false);
   if (!publishStatus(buf)) {
     Serial.printf("[mqtt] heartbeat that bai (lastError=%d)\n", (int)mqtt.lastError());
     return;
@@ -835,7 +1301,7 @@ void mqttTask(void*) {
   netClient.setConnectionTimeout(MQTT_TCP_TIMEOUT_MS);
   mqtt.begin(MQTT_BROKER, MQTT_PORT, netClient);
   mqtt.setKeepAlive(MQTT_KEEPALIVE_S);
-  mqtt.setCleanSession(true);
+  mqtt.setCleanSession(true);      // quyết định C2: không để broker giao lại lệnh cũ
   mqtt.setTimeout(MQTT_CMD_TIMEOUT_MS);
   mqtt.setWill(tStatus, LWT_PAYLOAD, false, 1);
   mqtt.dropOverflow(true);         // gói quá bộ đệm → bỏ gói, không ngắt kết nối
@@ -853,28 +1319,29 @@ void mqttTask(void*) {
       else   Serial.println("[wifi] mat ket noi");
     }
 
-    if (wifiUp && !mqtt.connected()) {
-      if (wasConnected) {
-        wasConnected = false;
-        hbLastOk = 0;              // khoảng hở qua lúc mất mạng không tính
-        Serial.printf("[mqtt] mat ket noi broker (lastError=%d)\n", (int)mqtt.lastError());
-      }
-      if (now - lastTry >= backoff) {
-        lastTry = now;
-        if (mqttConnect()) {
-          backoff = RECONNECT_MIN_MS;
-          wasConnected = true;
-          char buf[128];
-          // §5: gửi bù sự kiện tồn đọng TRƯỚC bản tin trạng thái đồng bộ.
-          // Bản tin đồng bộ: lần đầu không kèm event, các lần sau kèm RECONNECTED.
-          drainEvents();
-          buildStatus(buf, sizeof(buf), (const char*)gProtoState, gProtoJobId,
-                      mqttConnects > 1 ? "RECONNECTED" : nullptr);
-          publishStatus(buf);
-          lastHb = now; hbLastOk = now;
-        } else {
-          backoff = min((uint32_t)(backoff * 2), (uint32_t)RECONNECT_MAX_MS);
-        }
+    if (wasConnected && !mqtt.connected()) {
+      wasConnected = false;
+      gMqttUp = false;
+      hbLastOk = 0;                // khoảng hở qua lúc mất mạng không tính
+      Serial.printf("[mqtt] mat ket noi broker (lastError=%d)\n", (int)mqtt.lastError());
+    }
+
+    if (wifiUp && !mqtt.connected() && now - lastTry >= backoff) {
+      lastTry = now;
+      if (mqttConnect()) {
+        backoff = RECONNECT_MIN_MS;
+        wasConnected = true;
+        gMqttUp = true;
+        // §5: gửi bù sự kiện tồn đọng TRƯỚC bản tin trạng thái đồng bộ.
+        // Bản tin đồng bộ: lần đầu không kèm event, các lần sau kèm RECONNECTED.
+        drainEvents();
+        char buf[EVT_JSON_MAX];
+        smLock(); uint8_t s = smState; uint32_t j = smJobId; float p = smProgress; smUnlock();
+        buildStatus(buf, sizeof(buf), s, j, p, mqttConnects > 1 ? "RECONNECTED" : nullptr, nullptr, false);
+        publishStatus(buf);
+        lastHb = now; hbLastOk = now;
+      } else {
+        backoff = min((uint32_t)(backoff * 2), (uint32_t)RECONNECT_MAX_MS);
       }
     }
 
@@ -883,14 +1350,11 @@ void mqttTask(void*) {
       drainEvents();
       now = millis();
       if (now - lastHb >= HEARTBEAT_MS) { lastHb = now; sendHeartbeat(now); }
-    } else if (!wifiUp && wasConnected) {
-      wasConnected = false;
-      hbLastOk = 0;
     }
 
     if (now - lastStats >= MQTT_STATS_MS) {
       lastStats = now;
-      Serial.printf("[mqtt] thong ke: ket_noi=%lu hb_max=%lu ms hb_max_khi_chay=%lu ms su_kien_cho=%u bo=%lu goi_qua_lon=%lu heap=%u\n",
+      Serial.printf("[mqtt] thong ke: ket_noi=%lu hb_max=%lu ms hb_max_khi_chay=%lu ms ban_tin_cho=%u bo=%lu goi_qua_lon=%lu heap=%u\n",
                     (unsigned long)mqttConnects, (unsigned long)hbMaxGap, (unsigned long)hbMaxGapRunning,
                     (unsigned)uxQueueMessagesWaiting(evtQueue), (unsigned long)evtDropped,
                     (unsigned long)mqtt.droppedMessages(), (unsigned)ESP.getFreeHeap());
@@ -993,7 +1457,9 @@ void setup() {
   jobQueue    = xQueueCreate(1, sizeof(int));
   cmdQueue    = xQueueCreate(4, sizeof(CmdJob));
   evtQueue    = xQueueCreate(EVT_QUEUE_LEN, sizeof(EvtMsg));
-  if (!hostMutex || !statusMutex || !motionQueue || !jobQueue || !cmdQueue || !evtQueue)
+  ctlQueue    = xQueueCreate(CTL_QUEUE_LEN, sizeof(CtlMsg));
+  smMutex     = xSemaphoreCreateMutex();
+  if (!hostMutex || !statusMutex || !motionQueue || !jobQueue || !cmdQueue || !evtQueue || !ctlQueue || !smMutex)
     halt("[S3] RTOS resource failed");
 
   /* --- Servo (core 0) --- */
@@ -1004,8 +1470,23 @@ void setup() {
 
   enableMotors(); delay(100); // như Pico: khởi động là bật motor, coi vị trí hiện tại là (0,0)
 
-  /* --- Wi-Fi + MQTT (core 0). Không chờ kết nối: máy vẫn nhận lệnh USB khi chưa có mạng. --- */
+  /* --- Logic core 0: hằng số và zValueToAngle() của khối chuyển động --- */
+  gJl.stepsPerMmX = STEPS_PER_MM_X;      gJl.stepsPerMmY = STEPS_PER_MM_Y;
+  gJl.defaultFeedMmS = DEFAULT_FEED_MM_S; gJl.defaultRapidMmS = DEFAULT_RAPID_MM_S;
+  gJl.zAngleUp = Z_ANGLE_UP;             gJl.zAngleDown = Z_ANGLE_DOWN;
+  gJl.maxLineLen = MAX_LINE_LEN;
+  gJl.areaXmm = WORK_AREA_X_MM;          gJl.areaYmm = WORK_AREA_Y_MM;
+  gJl.arcTolerance = ARC_TOLERANCE;
+  gJl.zToAngle = zValueToAngle;
+
+  /* --- Soft-home lúc khởi động (không có công tắc hành trình): vị trí bật nguồn là (0,0),
+         bút đã nâng → IDLE + READY kèm caps. Bản tin nằm trong hàng, gửi khi có kết nối. --- */
+  setState(ST_IDLE, 0, -1.0f);
+  emitRaw(ST_IDLE, 0, -1.0f, "READY", nullptr, true, false);
+
+  /* --- Wi-Fi + MQTT + state machine (core 0). Không chờ kết nối: máy vẫn nhận lệnh USB khi chưa có mạng. --- */
   xTaskCreatePinnedToCore(mqttTask, "mqtt", 8192, NULL, 1, NULL, 0);
+  xTaskCreatePinnedToCore(smTask,   "sm",   8192, NULL, 2, &smTaskH, 0);
 
   xTaskCreatePinnedToCore(cmdTask,   "cmd",   4096, NULL, 2, NULL, 0);
   xTaskCreatePinnedToCore(usbTask,   "usb",   4096, NULL, 1, NULL, 0);

@@ -8,25 +8,19 @@ Khối nằm giữa hai marker `BEGIN/END MOTION CORE`. Không sửa tay bên tr
 
 ## Tình trạng
 
-Giai đoạn 2, bước 1: đã có **lớp MQTT**. Lớp này gồm:
+Giai đoạn 2: đã có **lớp MQTT** và **state machine** theo [`docs/mqtt-protocol.md`](../../docs/mqtt-protocol.md). **Chưa thử trên máy thật.**
 
-- Wi-Fi STA;
-- kết nối broker có LWT;
-- subscribe `cmd` và `file`;
-- nhịp tim mỗi 5 s;
-- hàng đợi sự kiện gửi bù khi mất mạng;
-- log khoảng hở nhịp tim.
+- **Kết nối:** Wi-Fi STA, LWT, subscribe lại `cmd`/`file` sau mỗi lần kết nối, nhịp tim 5 s, hàng bản tin gửi bù khi mất mạng.
+- **Trạng thái:** `IDLE → RECEIVING → READY → DRAWING ⇄ PAUSED → IDLE`, `HOMING` (soft-home), `ERROR`. Khởi động xong báo `IDLE` + `READY` kèm `caps`.
+- **Nhận file:** gói base64 + CRC32 vào PSRAM, kiểm cả file. Trước `FILE_OK`, máy quét cả file: có `G91` → `G91_NOT_ALLOWED`; ra ngoài vùng 350 × 350 → `OUT_OF_BOUNDS`.
+- **Vẽ:** chuẩn hóa từng dòng như `normalizeJobLine` (job MQTT chạy như trên máy vừa khởi động), tiến độ theo byte của file gốc, không tự `G28`, luôn nâng bút ở cuối.
+- **Lệnh:** PAUSE (cả khi đang nhận file), RESUME, CANCEL, HOME. Lệnh sai `jobId` → `CMD_REJECTED`.
 
-Máy luôn báo `state: "BOOT"`, nên server **không giao job**.
+Chưa có: jog qua MQTT (cần lệnh mới trong giao thức và nút trên web).
 
-Chưa có:
+Logic thuần của core 0 (chuẩn hóa dòng, quét file, base64, JSON, jog) nằm trong `job_logic.h`. Lệnh `node tools/check-job-logic.js` biên dịch file này bằng `g++` trên máy tính và so với mô hình JS. Phần chạy trên FreeRTOS (task, hàng đợi, MQTT) chỉ kiểm được trên máy thật.
 
-- state machine;
-- nhận file và kiểm CRC;
-- PAUSE / RESUME / CANCEL / HOME;
-- jog.
-
-Lệnh tay qua USB Serial (G-code, `STOP`) vẫn chạy như bản HTTP.
+Lệnh tay qua USB Serial (G-code, `STOP`) vẫn chạy như bản HTTP khi máy rảnh. Gõ `STOP` qua USB trong lúc vẽ là dừng khẩn tại máy: phiên bị `ERROR` `"STOPPED_LOCALLY"`, và cần HOME để về `IDLE`.
 
 ## Bí mật
 
@@ -37,7 +31,7 @@ Chép `secrets.example.h` thành `secrets.h` rồi điền các macro sau:
 - `MACHINE_ID`
 - `MACHINE_TOKEN`
 
-`secrets.h` nằm trong `.gitignore`. Thiếu file này thì biên dịch dừng bằng `#error`.
+`secrets.h` nằm trong `.gitignore`. Thiếu file này, hoặc file thiếu macro nào, thì biên dịch dừng bằng `#error`.
 
 ## Biên dịch
 
@@ -62,10 +56,12 @@ esp32:esp32:esp32s3:PSRAM=opi,FlashSize=16M,FlashMode=qio,CDCOnBoot=cdc,Partitio
 arduino-cli compile --fqbn "esp32:esp32:esp32s3:PSRAM=opi,FlashSize=16M,FlashMode=qio,CDCOnBoot=cdc,PartitionScheme=huge_app" firmware/esp32s3_mqtt
 ```
 
-Lần biên dịch đầu (lớp MQTT, chưa có state machine) cho kết quả sau:
+Kết quả biên dịch:
 
-- chương trình: **934 982 B = 29 %** của 3 145 728 B;
-- RAM tĩnh: 46 776 B (14 %).
+| Bản | Chương trình (trần 3 145 728 B) | RAM tĩnh |
+|---|---|---|
+| Lớp MQTT, chưa có state machine | 934 982 B = 29 % | 46 776 B (14 %) |
+| Có state machine | 947 330 B = 30 % | 46 880 B (14 %) |
 
 Bảng `huge_app` không có OTA. Firmware không dùng phân vùng SPIFFS vì job nằm trong PSRAM. Bản HTTP vẫn dùng `PartitionScheme=default` như ghi trong README của nó.
 
@@ -80,7 +76,7 @@ Bảng `huge_app` không có OTA. Firmware không dùng phân vùng SPIFFS vì j
 3. Serial phải in lần lượt:
    - `[wifi] da ket noi, IP …`
    - `[mqtt] da ket noi (lan 1)`
-4. Trang Quản trị phải thấy máy online với state `BOOT`.
+4. Trang Quản trị phải thấy máy online với state `IDLE`.
 5. Đo khoảng hở nhịp tim khi máy đang chạy:
    - nâng bút trước: gõ `PENUP` qua Serial;
    - gõ `G1 X150 Y0 F300` (5 mm/s, khoảng 30 s, chỉ đi nửa trục X), rồi `G1 X0 Y0 F300` để về;
@@ -95,4 +91,4 @@ Bảng `huge_app` không có OTA. Firmware không dùng phân vùng SPIFFS vì j
 
    Bước này cần thiết vì `cleanSession = true` khiến broker xóa subscription mỗi lần máy rớt. Nếu máy không subscribe lại, nó vẫn gửi nhịp tim bình thường nhưng không nhận được lệnh nào. Dòng log `subscribe … OK` chỉ cho biết broker đã chấp nhận; bước này kiểm cả đường đi của lệnh.
 
-   Cách gửi: trang Quản trị → Máy CNC → **Về gốc**. Server chỉ gửi HOME khi máy báo `IDLE` hoặc `ERROR` (`POST /api/admin/machines/:id/home`). Bản hiện tại luôn báo `BOOT`, nên server trả 409 và **chưa làm được bước này**. Bước này làm với bản có state machine, khi máy báo `IDLE` sau khởi động.
+   Cách gửi: trang Quản trị → Máy CNC → **Về gốc** (`POST /api/admin/machines/:id/home`). Server chỉ gửi HOME khi máy báo `IDLE` hoặc `ERROR`. Serial in thêm `[sm] -> {"state":"HOMING"…` rồi `{"state":"IDLE",…,"event":"READY"…`. Bút về (0,0) logic, nên hãy đưa bút ra khỏi gốc một đoạn ngắn trước (vd `G1 X20 Y20 F600` qua Serial) để thấy nó chạy về.
