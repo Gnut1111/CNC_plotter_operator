@@ -1,16 +1,22 @@
-# Firmware ESP32
+# Firmware ESP32-S3
 
-Firmware cho máy vẽ (ESP32 hai lõi, FreeRTOS):
+Máy dùng **một vi điều khiển ESP32-S3-N16R8**, thay cho cặp ESP32 + Pico cũ.
 
-- **Lõi 0 – Mạng & lưu trữ:** Wi-Fi, MQTT client (LWT, nhịp tim 5 s), nhận gói file + kiểm CRC32, ghi SD/Flash, Status Reporter.
-- **Lõi 1 – Điều khiển CNC:** parser G-code (`G0/G1/G21/G90/M2`, gồm lệnh Z nâng hạ bút), nội suy, phát xung STEP/DIR, servo bút, Limit X/Y, E-Stop.
-- Hai lõi trao đổi qua RTOS Queue.
+Bản đã chạy thật trên máy là `esp32s3_plotter.ino` (repo gcode-converter, commit `b3c811101463e83c7d1d800a2740df39a05971a2`). Bản này nhận job qua HTTP/SoftAP. Firmware MQTT cho Pixel2Plot (`esp32s3_mqtt/`, đang làm) giữ **nguyên khối chuyển động** của bản này và chỉ thay lớp truyền thông.
+
+Phân công hai lõi (FreeRTOS):
+
+- **Core 1 – chuyển động:** chỉ chạy `motionTask`. Task này gồm parser G-code (`processGCode`: `G0/G1/G2/G3/G4/G21/G90/G91/G92/G28/M2`, dòng Z điều khiển bút) và phát xung STEP/DIR bằng **busy-wait** (`delayMicroseconds`, không dùng timer hay ISR), Bresenham + ramp hình thang. STOP được kiểm tra ở mỗi bước. Wi-Fi không chạy ở lõi này nên xung bước không bị chen ngang.
+- **Core 0 – mọi thứ còn lại:** Wi-Fi, MQTT client (LWT, nhịp tim 5 s), nhận gói file + kiểm CRC32, ghi job vào **PSRAM** (tối đa 4 MB, không đọc flash/SD trong lúc vẽ), đẩy từng dòng sang core 1 qua hàng đợi `motionQueue`, **servo bút** (`servoTask`, LEDC 50 Hz), báo trạng thái.
+- Hai lõi chỉ trao đổi qua hàng đợi FreeRTOS và biến `volatile`.
+
+**Phần cứng hiện tại chưa có công tắc hành trình X/Y và E-Stop.** Gốc (0,0) là vị trí bút lúc bật nguồn, và HOME là soft-home. Xem [thông số máy](../docs/machine-profile.md).
 
 **Giao thức với server:** xem [`docs/mqtt-protocol.md`](../docs/mqtt-protocol.md). Có thể đọc `simulator/sim.js` làm mẫu hành vi.
 
-Cấu hình cơ khí và cách chuyển lệnh Z sang servo nằm trong [hồ sơ máy HTrang](../docs/machine-profile.md). Firmware ESP32 mới cần thực thi giao thức MQTT và điều khiển trực tiếp thay nhiệm vụ của Pico.
+Hằng số máy trong firmware phải khớp [`machine-profile.json`](../machine-profile.json). Chạy `node tools/check-firmware-profile.js` để kiểm.
 
-Code tham khảo từ repo cũ (CNC_Ploter) đặt trong `legacy/`: `esp32_plotter.ino`, `pico_cnc.ino`.
+Code tham khảo cũ (ESP32 + Pico, repo CNC_Ploter) nằm trong `legacy/`.
 
 Đặt thông tin Wi-Fi / token vào `secrets.h` (không commit):
 
