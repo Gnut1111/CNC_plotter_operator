@@ -291,7 +291,9 @@ admin.post("/machines/:id/home", wrap(async (req, res) => {
 admin.post("/machines/:id/inspection", (req, res) => {
   const m = publicMachine(req.params.id);
   if (!m) return res.status(404).json({ error: "Không tìm thấy máy" });
-  if (!m.online || m.state !== "IDLE") return res.status(409).json({ error: "Máy phải trực tuyến và ở trạng thái rảnh." });
+  if (!m.online || m.state !== "IDLE" || machineBusy(m.id)) {
+    return res.status(409).json({ error: "Máy phải trực tuyến, ở trạng thái rảnh và đã kết thúc phiên trước." });
+  }
   if (m.needs_inspection) {
     db.prepare("UPDATE machines SET needs_inspection = 0 WHERE id = ?").run(m.id);
     realtime.emit("machine.status", publicMachine(m.id));

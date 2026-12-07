@@ -84,6 +84,9 @@ CREATE TABLE IF NOT EXISTS job_events (
 for (const [table, column, type] of [
   ["jobs", "request_key", "TEXT"],
   ["jobs", "cancel_requested", "INTEGER NOT NULL DEFAULT 0"],
+  ["jobs", "control_action", "TEXT"],
+  ["jobs", "control_deadline", "INTEGER"],
+  ["jobs", "control_issue", "TEXT"],
   ["machines", "needs_inspection", "INTEGER NOT NULL DEFAULT 0"],
 ]) {
   if (!db.prepare(`PRAGMA table_info(${table})`).all().some((field) => field.name === column)) {

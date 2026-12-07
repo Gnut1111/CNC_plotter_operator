@@ -29,6 +29,7 @@ module.exports = {
     chunkSize: 2048, // byte mỗi gói file qua MQTT
     fileAckTimeoutMs: 30000,
   },
+  controlAckTimeoutMs: 10000,
 
   heartbeat: {
     intervalMs: 5000, // máy gửi nhịp tim mỗi 5 s

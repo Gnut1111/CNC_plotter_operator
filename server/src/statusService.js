@@ -48,10 +48,12 @@ function start() {
 
   // Watchdog nhịp tim
   setInterval(() => {
-    const limit = Date.now() - config.heartbeat.timeoutMs;
+    const now = Date.now();
+    const limit = now - config.heartbeat.timeoutMs;
     for (const m of db.prepare("SELECT id, last_seen FROM machines WHERE online = 1").all()) {
       if (!m.last_seen || Date.parse(m.last_seen) < limit) setOffline(m.id, "HEARTBEAT_TIMEOUT");
     }
+    dispatcher.expireControls(now);
   }, 2000);
 
   // Khởi động server: coi mọi máy là offline cho tới khi nhận bản tin mới

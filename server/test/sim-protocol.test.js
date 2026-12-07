@@ -5,6 +5,8 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const test = require("node:test");
+const { setTimeout: delay } = require("node:timers/promises");
+const { crc32 } = require("node:zlib");
 const mqtt = require("mqtt");
 
 const ROOT = path.resolve(__dirname, "../..");
@@ -81,6 +83,33 @@ test("sim.js phát đúng chuỗi bản tin của firmware MQTT", { timeout: 60_
   const r = trace.compare(normal, bad);
   assert.equal(r.equal, false);
   assert.equal(r.first, 2);
+});
+
+test("Máy giả lập báo JOB_DONE đúng phiên khi kết nối lại sau khi vẽ xong", { timeout: 5000 }, async (t) => {
+  let online = true;
+  const sent = [];
+  const sim = createSim({ transport: { connected: () => online, publish: (m) => sent.push(m) }, linesPerSec: 1000 });
+  t.after(() => sim.stop());
+  sim.boot();
+  sim.onConnect();
+  const jobId = 30;
+  const { data } = gcodeJob(20);
+  sim.onCmd({ cmd: "START_JOB", jobId, size: data.length, chunks: 1, crc32: crc32(data) });
+  sim.onChunk({ jobId, seq: 0, total: 1, data: data.toString("base64"), crc32: crc32(data) });
+  assert.equal(sim.state.state, "DRAWING");
+  sent.length = 0;
+  online = false;
+  for (let i = 0; i < 50 && sim.state.state === "DRAWING"; i++) await delay(20);
+  assert.equal(sim.state.state, "IDLE");
+  assert.deepEqual(sent, []);
+  online = true;
+  sim.onConnect();
+  assert.deepEqual(sent.map(({ state, event, jobId: id }) => [state, event, id]), [
+    ["DRAWING", "JOB_DONE", jobId],
+    ["IDLE", null, null],
+    ["IDLE", "RECONNECTED", null],
+  ]);
+  assert.equal(sent[0].progress, 100);
 });
 
 test("sim.js: khởi động, gửi bù khi mất mạng, từ chối lệnh khi rảnh", () => {

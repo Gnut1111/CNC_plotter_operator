@@ -13,6 +13,7 @@ const { machineArea, validateGcode } = require("./machine-profile");
 const ACTIVE = ["SENDING", "READY", "DRAWING", "PAUSED"];
 const FINAL = ["COMPLETED", "CANCELLED", "FAILED"];
 const PAUSABLE = ["SENDING", "READY", "DRAWING"];
+const CONTROL_TARGET = { PAUSE: "PAUSED", RESUME: "DRAWING" };
 const cancelAttempts = new Map();
 const transferStarted = new Map();
 
@@ -37,28 +38,39 @@ function emitQueueChanged(machineId) {
 }
 
 /** Cập nhật trạng thái phiên + ghi lịch sử + đẩy sự kiện realtime */
-function setJob(jobId, fields, event) {
-  const keys = Object.keys(fields);
+function setJob(jobId, fields, event, detail = fields.error || null) {
   if (FINAL.includes(fields.status)) {
-    keys.push("finished_at", "cancel_requested");
-    fields.finished_at = new Date().toISOString();
-    fields.cancel_requested = 0;
+    Object.assign(fields, clearedControl(), { finished_at: new Date().toISOString(), cancel_requested: 0 });
     transferStarted.delete(jobId);
     cancelAttempts.delete(jobId);
   }
   if (fields.status === "DRAWING") {
     const j = db.prepare("SELECT started_at FROM jobs WHERE id = ?").get(jobId);
-    if (!j.started_at) { keys.push("started_at"); fields.started_at = new Date().toISOString(); }
+    if (!j.started_at) fields.started_at = new Date().toISOString();
   }
-  db.prepare(`UPDATE jobs SET ${keys.map((k) => `${k} = ?`).join(", ")} WHERE id = ?`)
-    .run(...keys.map((k) => fields[k]), jobId);
-  if (event) logEvent(jobId, event, fields.error || null);
+  const updateKeys = Object.keys(fields);
+  db.prepare(`UPDATE jobs SET ${updateKeys.map((k) => `${k} = ?`).join(", ")} WHERE id = ?`)
+    .run(...updateKeys.map((k) => fields[k]), jobId);
+  if (event) logEvent(jobId, event, detail);
   const job = getJob(jobId);
   realtime.emit("job.status", job, job.user_id);
   if (job.status === "COMPLETED") realtime.emit("job.completed", job, job.user_id);
   if (job.status === "FAILED") realtime.emit("job.failed", job, job.user_id);
   if (job.status === "SENDING" || FINAL.includes(job.status)) emitQueueChanged(job.machine_id);
   return job;
+}
+
+function clearedControl() {
+  return { control_action: null, control_deadline: null, control_issue: null };
+}
+
+function markControlIssue(job, issue, detail = null) {
+  return setJob(job.id, { control_deadline: null, control_issue: issue }, `CONTROL_${issue}`, detail ?? job.control_action);
+}
+
+function expireControls(now = Date.now()) {
+  const expired = db.prepare("SELECT id, control_action FROM jobs WHERE control_deadline <= ?").all(now);
+  for (const job of expired) markControlIssue(job, "TIMEOUT");
 }
 
 function activeJob(machineId) {
@@ -148,7 +160,14 @@ function onMachineEvent(machineId, msg) {
       case "CANCELLED": setJob(jobId, { status: "CANCELLED" }, "CANCELLED"); break;
       case "ERROR": setJob(jobId, { status: "FAILED", error: msg.error || "Lỗi máy" }, "ERROR"); break;
       default:
-        if (msg.state === "DRAWING" && (job.status !== "DRAWING" || msg.progress !== job.progress)) {
+        if (msg.event === "CMD_REJECTED" && job.control_deadline !== null
+            && msg.error?.startsWith(`${job.control_action} jobId=${jobId}: `)) {
+          markControlIssue(job, "REJECTED", msg.error);
+        } else if (job.control_action && msg.state === CONTROL_TARGET[job.control_action]) {
+          setJob(jobId, {
+            ...clearedControl(), status: msg.state, progress: msg.progress ?? job.progress,
+          }, `${job.control_action}_CONFIRMED`);
+        } else if (msg.state === "DRAWING" && (job.status !== "DRAWING" || msg.progress !== job.progress)) {
           setJob(jobId, { status: "DRAWING", progress: Number(msg.progress) || 0 }, job.status !== "DRAWING" ? "DRAWING" : null);
         } else if (msg.state === "PAUSED" && job.status !== "PAUSED") {
           setJob(jobId, { status: "PAUSED", progress: Number(msg.progress) || job.progress }, "PAUSED");
@@ -167,7 +186,7 @@ function onMachineEvent(machineId, msg) {
     // Explicit empty device state after the previous job was active.
     db.prepare("UPDATE machines SET needs_inspection = 1 WHERE id = ?").run(machineId);
     setJob(active.id, {
-      status: "FAILED", error: "Phiên bị gián đoạn. Người tại máy cần kiểm tra giấy trước khi vẽ tiếp.",
+      status: "FAILED", error: "Máy báo rảnh nhưng chưa xác nhận phiên đã kết thúc. Nhờ người tại máy kiểm tra bản vẽ, giấy và gốc tọa độ X/Y trước khi mở lại hàng đợi.",
     }, "JOB_INTERRUPTED");
     return;
   }
@@ -188,26 +207,35 @@ async function control(jobId, action) {
   if (action === "cancel") {
     if (FINAL.includes(job.status)) throw httpError(409, `Phiên đã ${job.status}`);
     if (job.status === "QUEUED") return setJob(jobId, { status: "CANCELLED" }, "CANCELLED_IN_QUEUE");
-    if (!job.cancel_requested) setJob(jobId, { cancel_requested: 1 }, "CANCEL_REQUESTED");
+    if (!job.cancel_requested) setJob(jobId, { ...clearedControl(), cancel_requested: 1 }, "CANCEL_REQUESTED");
     if (m.online) requestMachineCancel(job);
     return getJob(jobId);
   }
   if (job.cancel_requested) throw httpError(409, "Đang chờ máy xác nhận dừng");
-  if (!m.online) throw httpError(409, "Máy đang mất kết nối");
-  if (action === "pause") {
-    // C3 (docs/mqtt-protocol.md §3): PAUSE lúc máy đang nhận file → máy nhận nốt, FILE_OK, rồi PAUSED.
-    if (!PAUSABLE.includes(job.status)) throw httpError(409, "Chỉ tạm dừng được phiên đang gửi, sẵn sàng hoặc đang vẽ");
-    await publish(topics.cmd(job.machine_id), { cmd: "PAUSE", jobId });
-    logEvent(jobId, "CMD_PAUSE");
-    return getJob(jobId);
+  if (!m.online || !client.connected) throw httpError(409, "Máy đang mất kết nối");
+  if (action !== "pause" && action !== "resume") throw httpError(400, "Hành động không hợp lệ");
+  const cmd = action.toUpperCase();
+  if (job.control_deadline > Date.now()) {
+    if (job.control_action === cmd) return getJob(jobId);
+    throw httpError(409, "Đang chờ máy xác nhận lệnh trước");
   }
-  if (action === "resume") {
-    if (job.status !== "PAUSED") throw httpError(409, "Chỉ tiếp tục được phiên đang tạm dừng");
-    await publish(topics.cmd(job.machine_id), { cmd: "RESUME", jobId });
-    logEvent(jobId, "CMD_RESUME");
-    return getJob(jobId);
+  // C3: PAUSE trong lúc nhận tệp được áp dụng sau khi ESP32 kiểm tra xong tệp.
+  if (action === "pause" && !PAUSABLE.includes(job.status)) {
+    throw httpError(409, "Chỉ tạm dừng được phiên đang gửi, sẵn sàng hoặc đang vẽ");
   }
-  throw httpError(400, "Hành động không hợp lệ");
+  if (action === "resume" && job.status !== "PAUSED") throw httpError(409, "Chỉ tiếp tục được phiên đang tạm dừng");
+  const deadline = Date.now() + config.controlAckTimeoutMs;
+  const pending = setJob(jobId, {
+    control_action: cmd, control_deadline: deadline, control_issue: null,
+  }, `CMD_${cmd}`);
+  // QoS 0 with offline queueing disabled. A stale RESUME must not be replayed by MQTT.
+  client.publishAsync(topics.cmd(job.machine_id), JSON.stringify({ cmd, jobId }), { qos: 0 }).catch((error) => {
+    const current = getJob(jobId);
+    if (current?.control_deadline === deadline && current.control_action === cmd) {
+      markControlIssue(current, "SEND_ERROR", error.message);
+    }
+  });
+  return pending;
 }
 
 function httpError(status, message) {
@@ -216,4 +244,4 @@ function httpError(status, message) {
   return e;
 }
 
-module.exports = { enqueue, tryDispatch, onMachineEvent, onMachineOffline, control, getJob, publish };
+module.exports = { enqueue, tryDispatch, onMachineEvent, onMachineOffline, control, getJob, publish, expireControls };
