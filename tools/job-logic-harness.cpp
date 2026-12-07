@@ -12,6 +12,7 @@
 #include "job_logic.h"
 #include <string>
 #include <vector>
+#include <time.h>
 
 static JobLogicCfg makeCfg() {
   JobLogicCfg c;
@@ -22,8 +23,12 @@ static JobLogicCfg makeCfg() {
   c.areaXmm = WORK_AREA_X_MM; c.areaYmm = WORK_AREA_Y_MM;
   c.arcTolerance = ARC_TOLERANCE;
   c.zToAngle = zValueToAngle;
+  c.tick = nullptr;
   return c;
 }
+
+static long tickCount = 0;
+static void countTick() { tickCount++; }
 
 static int warnCount = 0;
 static void countWarn(void*, const char*) { warnCount++; }
@@ -80,6 +85,22 @@ int main(int argc, char** argv) {
     std::vector<char> b = readFile(argv[2]);
     JlScanResult r = jl_scanJob(b.data(), b.size(), atol(argv[3]), atol(argv[4]), &c);
     printf("%d %d %.3f %.3f\n", r.err, r.lineNo, (double)r.x, (double)r.y);
+  } else if (mode == "scanbench" && argc >= 3) {
+    // Thời gian chạy khô trên máy tính + số lần gọi tick (điểm nhường CPU của firmware)
+    std::vector<char> b = readFile(argv[2]);
+    c.tick = countTick;
+    clock_t t0 = clock();
+    JlScanResult r = jl_scanJob(b.data(), b.size(), 0, 0, &c);
+    double ms = 1000.0 * (double)(clock() - t0) / CLOCKS_PER_SEC;
+    printf("%d %d bytes=%zu ms=%.1f ticks=%ld\n", r.err, r.lineNo, b.size(), ms, tickCount);
+  } else if (mode == "jobid") {
+    // stdin: json lệnh → "<có jobId> <lý do từ chối khi máy đang chạy phiên 12 | OK>"
+    while (readLine(s)) {
+      uint32_t id = 0;
+      bool has = jl_cmdJobId(s.c_str(), s.size(), &id);
+      const char* why = jl_jobIdProblem(has, id, 12, true);
+      printf("%d %s\n", has ? 1 : 0, why ? why : "OK");
+    }
   } else if (mode == "zang") {
     while (readLine(s)) printf("%d\n", zValueToAngle((float)atof(s.c_str())));
   } else if (mode == "parm") {
@@ -119,7 +140,8 @@ int main(int argc, char** argv) {
       long maxSteps = (long)((axis ? WORK_AREA_Y_MM : WORK_AREA_X_MM) * spm);
       for (long pos = 0; pos <= maxSteps; pos++) {
         for (float d : deltas) {
-          long target = jl_jogTarget(pos, d, spm);
+          long target;
+          if (!jl_jogTarget(pos, d, spm, &target)) { bad++; continue; }
           if (target < 0 || target > maxSteps) continue;
           float mm = NAN;
           bool ok = jl_stepsToMm(target, spm, &mm);
@@ -134,7 +156,15 @@ int main(int argc, char** argv) {
         }
       }
     }
-    printf("jog checked=%ld bad=%ld\n", checked, bad);
+    // delta không hữu hạn / quá lớn phải bị từ chối (NaN lọt qua mọi so sánh khoảng)
+    const float badDeltas[] = { NAN, -NAN, INFINITY, -INFINITY, 1e30f, -1e30f };
+    long rejected = 0;
+    for (float d : badDeltas) {
+      long tg;
+      if (!jl_jogTarget(0, d, STEPS_PER_MM_X, &tg)) rejected++;
+      else { printf("FAIL jog nhan delta %g\n", (double)d); bad++; }
+    }
+    printf("jog checked=%ld bad=%ld rejected_nonfinite=%ld\n", checked, bad, rejected);
     return bad ? 1 : 0;
   } else return 2;
   return 0;

@@ -73,7 +73,7 @@ function main() {
     const profile = JSON.parse(fs.readFileSync(path.join(ROOT, "machine-profile.json"), "utf8"));
     const C = require(path.join(ROOT, "gcode-converter", "js", "core.js"));
     const FW = C.FW;
-    const model = FM.create(FW);
+    const FWs = { ...FW, arcTolerance: profile.arcToleranceMm };   // ARC_TOLERANCE (bản sao có kiểm)
 
     // 1. Đọc tham số: hasParm/parseParm (atof)
     const parmCases = [["X", "G1 X10 Y20"], ["Y", "G1 X10 Y20.5"], ["X", "G1 X1e2"], ["X", "G1 X0x10"], ["X", "G1 X0x1p3"],
@@ -161,11 +161,36 @@ function main() {
         fixtureLines += js.length; fixtures++;
         const scan = run(exe, ["scan", p, "0", "0"]).out[0];
         if (!scan || scan.split(" ")[0] !== "0") fail(`${form}/${f}: bộ quét báo "${scan}" cho file hợp lệ`);
+        const js2 = FM.scanJob(text, FWs, profile.workArea);
+        if (js2.err !== 0) fail(`${form}/${f}: scanJob JS báo ${js2.code} dòng ${js2.lineNo} cho file hợp lệ`);
       }
     }
 
-    // 5. Bộ quét: ca biết trước kết quả. "<lỗi> <dòng>" (1 = G91_NOT_ALLOWED, 2 = OUT_OF_BOUNDS)
+    // 5. Bộ quét: ca biết trước kết quả. "<lỗi> <dòng>" (1 G91_NOT_ALLOWED, 2 OUT_OF_BOUNDS, 3 BAD_NUMBER).
+    //    Mỗi ca: firmware (C) phải ra đúng kết quả, và scanJob của mô hình JS phải ra giống firmware.
     const W = profile.workArea.width, H = profile.workArea.height;
+    // Các dạng số mà atof của firmware chấp nhận. Quy tắc: tham số X Y Z I J F S P phải là số thập phân
+    // thường [+-]?(d+.d*|.d+) và hữu hạn khi ép float; còn lại → BAD_NUMBER. NaN lọt qua mọi so sánh khoảng.
+    const numberCases = [
+      ["G0 Xnan Y0\n", "3 1"], ["G0 XNAN Y0\n", "3 1"], ["G0 X-nan Y0\n", "3 1"],
+      ["G1 X10 Yinf F600\n", "3 1"], ["G1 X10 Y-INFINITY F600\n", "3 1"],
+      [`G0 X1${"0".repeat(40)} Y0\n`, "3 1"],                  // thập phân hợp lệ nhưng ép float ra inf
+      [`G1 X1 Y1 F1${"0".repeat(40)}\n`, "3 1"],               // như trên với F (chỉ lớp kiểm từ chặn được)
+      [`G1 Z-1${"0".repeat(40)}\n`, "3 1"],
+      ["G0 X0x10 Y0\n", "3 1"],                                  // hex: atof → 16
+      ["G0 X1e2 Y0\n", "3 1"],                                   // số mũ: atof → 100
+      ["G0 X5abc Y0\n", "3 1"],                                  // rác sau số: atof → 5
+      ["G0 X 5 Y0\n", "3 1"],                                    // khoảng trắng đầu: atof(" 5 Y0") → 5
+      ["G1 X Y5 F600\n", "3 1"],                                 // khóa trống: X = atof(" Y5…") → 0
+      ["G0 X10 Y10\nG1 Znan\n", "3 2"],                          // dòng bút: zValueToAngle(NaN) → hạ bút
+      ["G0 X10 Y10\nG1 X1 Y1 Fnan\n", "3 2"],                    // feedRate NaN → thời gian bước không xác định
+      ["G4 Pnan\n", "3 1"], ["M3 Sfast\n", "3 1"], ["G2 X10 Y0 Inan J0\n", "3 1"],
+      ["G0 X1 Y1 SPEED\n", "3 1"],                               // từ lạ bắt đầu bằng khóa tham số
+      ["G0 X+5 Y+5\n", "0 0"], ["G0 X-0 Y.5\n", "0 0"], ["G0 X5. Y0\n", "0 0"],
+      ["G0 X1 Y1 (Xnan)\n", "0 0"],                              // trong "(...)": firmware bỏ
+      ["G0 X1 Y1 ; Xnan\n", "0 0"],                              // comment
+      ["   g0 x5 y5   \n", "0 0"], ["penup\nPENDOWN\nSTATUS\n", "0 0"], ["G0 X1 Y1 AX5\n", "0 0"],
+    ];
     const scanCases = [
       ["G21\nG90\nG0 X10 Y10\nG1 X20 Y20 F600\nM2\n", "0 0"],
       ["G21\nG91\nG1 X1 Y1\n", "1 2"],
@@ -185,12 +210,16 @@ function main() {
       ["G0 X10 Y10\nG92 X0 Y0\nG0 X-11 Y0\n", "2 3"],
       ["G0 X10 Y10\nG28\n", "0 0"],
       [`G1 X1 Y1 ${"A".repeat(86)} G91\n`, "0 0"],              // G91 nằm sau ký tự thứ 96: queueLine cắt bỏ
+      ...numberCases,
     ];
     scanCases.forEach(([text, want], i) => {
       const p = path.join(dir, `scan${i}.gcode`);
       fs.writeFileSync(p, text);
       const got = run(exe, ["scan", p, "0", "0"]).out[0] || "";
-      if (got.split(" ").slice(0, 2).join(" ") !== want) fail(`quét ca ${i + 1} ${JSON.stringify(text)}: được "${got}", cần "${want} …"`);
+      const c2 = got.split(" ").slice(0, 2).join(" ");
+      if (c2 !== want) fail(`quét ca ${i + 1} ${JSON.stringify(text)}: firmware "${got}", cần "${want} …"`);
+      const js = FM.scanJob(text, FWs, profile.workArea);
+      if (`${js.err} ${js.lineNo}` !== c2) fail(`quét ca ${i + 1} ${JSON.stringify(text)}: JS "${js.err} ${js.lineNo}" (${js.code}), firmware "${c2}"`);
     });
     {  // bắt đầu từ vị trí hiện tại khác 0
       const p = path.join(dir, "scan-start.gcode");
@@ -225,13 +254,25 @@ function main() {
     const jo = run(exe, ["json"], jsonCases.map(([k, j]) => `${k}\t${j}`).join("\n") + "\n").out;
     jsonCases.forEach(([k, j, want], i) => { if (jo[i] !== want) fail(`JSON ${k} trong ${j}: được "${jo[i]}", cần "${want}"`); });
 
+    // 7b. jobId của lệnh (máy đang chạy phiên 12): thiếu / null / chuỗi / 0 / âm / lẻ / quá uint32 → MISSING_JOB_ID
+    const jobIdCases = [
+      ['{"cmd":"PAUSE","jobId":12}', "1 OK"], ['{"cmd":"PAUSE","jobId":13}', "1 JOB_MISMATCH"],
+      ['{"cmd":"PAUSE"}', "0 MISSING_JOB_ID"], ['{"cmd":"PAUSE","jobId":null}', "0 MISSING_JOB_ID"],
+      ['{"cmd":"PAUSE","jobId":"12"}', "0 MISSING_JOB_ID"], ['{"cmd":"PAUSE","jobId":""}', "0 MISSING_JOB_ID"],
+      ['{"cmd":"PAUSE","jobId":0}', "0 MISSING_JOB_ID"], ['{"cmd":"PAUSE","jobId":-12}', "0 MISSING_JOB_ID"],
+      ['{"cmd":"PAUSE","jobId":12.0}', "0 MISSING_JOB_ID"], ['{"cmd":"PAUSE","jobId":4294967308}', "0 MISSING_JOB_ID"],
+      ['{"cmd":"CANCEL","jobId":12,"jobId":13}', "1 OK"],       // khóa trùng: lấy khóa đầu
+    ];
+    const jid = run(exe, ["jobid"], jobIdCases.map(([j]) => j).join("\n") + "\n").out;
+    jobIdCases.forEach(([j, want], i) => { if (jid[i] !== want) fail(`jobId ${j}: được "${jid[i]}", cần "${want}"`); });
+
     // 8. Jog: dò mọi vị trí
     const jog = run(exe, ["jog"]);
     if (jog.status !== 0) fail(`jog: ${jog.out.join(" | ")}`);
 
     if (!problems.length) {
       console.log(`job_logic.h (g++): đọc tham số ${parmCases.length} ca, zValueToAngle ${zs.length}×2 chế độ, chuẩn hóa ${cases.length} ca + ${fixtures} file (${fixtureLines} dòng) khớp JS;`);
-      console.log(`  quét ${scanCases.length + 1} ca, base64 ${bufs.length + bad.length} ca, JSON ${jsonCases.length} ca; ${jog.out[0]}`);
+      console.log(`  quét ${scanCases.length + 1} ca, jobId ${jobIdCases.length} ca, base64 ${bufs.length + bad.length} ca, JSON ${jsonCases.length} ca; ${jog.out[0]}`);
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
