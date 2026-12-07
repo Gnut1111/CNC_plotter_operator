@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
-    "test": "node --test test/*.test.js && node ../tools/check-firmware-profile.js"
+    "test": "node --test test/*.test.js && node ../tools/check-firmware-profile.js && node ../tools/check-secrets.js"
   },
   "author": "",
   "license": "ISC",

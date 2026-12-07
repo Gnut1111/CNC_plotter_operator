@@ -25,5 +25,7 @@ Code tham khảo cũ (ESP32 + Pico, repo CNC_Ploter) nằm trong `legacy/`.
 #define WIFI_PASS   "..."
 #define MQTT_HOST   "192.168.1.10"
 #define MACHINE_ID  "cnc-01"
-#define MACHINE_TOKEN "cnc-01-token"
+#define MACHINE_TOKEN "..."   // lấy ở Quản trị → Máy CNC
 ```
+
+`node tools/check-secrets.js` (chạy trong `npm test` của server) báo lỗi nếu file nào ngoài `secrets.h` chứa `WIFI_PASSWORD`, `WIFI_PASS`, `SOFTAP_PASSWORD`, `MQTT_TOKEN`, `MQTT_PASSWORD`, `MQTT_PASS` hoặc `MACHINE_TOKEN` với giá trị khác placeholder (`"..."`, `"CHANGE_ME…"`, `"<…>"`).

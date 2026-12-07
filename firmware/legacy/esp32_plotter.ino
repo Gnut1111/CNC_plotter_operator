@@ -16,7 +16,7 @@
    ================================================================ */
 
 const char* WIFI_SSID     = "May_Ve_ESP32";
-const char* WIFI_PASSWORD = "123321369";  
+const char* WIFI_PASSWORD = "CHANGE_ME";  // mã tham khảo cũ; mật khẩu thật đã bỏ khỏi repo
 const int   WIFI_CHANNEL  = 6;            // 1, 6, hoặc 11 ít nhiễu nhất
 const int   WIFI_MAX_CONN = 2;            // tối đa số client
 
