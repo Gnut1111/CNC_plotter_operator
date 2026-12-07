@@ -16,6 +16,10 @@ test("bộ quét bắt giá trị thật ở các dạng hay gặp", () => {
     '#define SOFTAP_§PASSWORD "plotter99"',
     "MQTT_§PASSWORD=s3cr3t-value",
     '{ "MACHINE_§TOKEN": "cnc-01-token" }',
+    '#define WIFI_§SSID "Lab-B304"',
+    '#define MQTT_§BROKER "192.168.1.10"',
+    'const char* MQTT_§HOST = "broker.lab.local";',
+    'const char* WIFI_§SSID = "MayVe_ESP32_khac";',
   ].map((s) => s.replace("§", ""));
   for (const line of leaks) assert.equal(scanText(line).length, 1, line);
 });
@@ -27,6 +31,9 @@ test("bộ quét bỏ qua placeholder và giá trị lấy từ chỗ khác", ()
     'const char* WIFI_PASSWORD = SOFTAP_PASSWORD;',
     '#define MQTT_TOKEN "<token máy>"',
     "MQTT_PASSWORD=process.env.X",
+    'const char* WIFI_SSID     = "MayVe_ESP32";',   // SSID SoftAP công khai của firmware HTTP
+    '#define MQTT_BROKER "CHANGE_ME_BROKER_IP"',
+    'mqttHost: process.env.MQTT_HOST || "127.0.0.1",',
   ];
   for (const line of ok) assert.deepEqual(scanText(line), [], line);
 });

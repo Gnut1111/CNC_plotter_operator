@@ -8,7 +8,15 @@ const path = require("path");
 const { execFileSync } = require("child_process");
 
 const ROOT = path.resolve(__dirname, "..");
-const NAMES = ["WIFI_PASSWORD", "WIFI_PASS", "SOFTAP_PASSWORD", "MQTT_TOKEN", "MQTT_PASSWORD", "MQTT_PASS", "MACHINE_TOKEN"];
+const NAMES = [
+  "WIFI_PASSWORD", "WIFI_PASS", "SOFTAP_PASSWORD", "MQTT_TOKEN", "MQTT_PASSWORD", "MQTT_PASS", "MACHINE_TOKEN",
+  // Không phải mật khẩu nhưng lộ hạ tầng phòng lab: SSID mạng thật và địa chỉ broker chỉ nằm trong secrets.h.
+  "WIFI_SSID", "MQTT_BROKER", "MQTT_HOST",
+];
+// Giá trị công khai được phép: SSID SoftAP mà máy tự phát (firmware HTTP đã kiểm chứng và bản legacy),
+// địa chỉ loopback dùng trong test. Firmware MQTT không được có SSID/broker nào ngoài secrets.h.
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1"]);
+const PUBLIC_VALUES = { WIFI_SSID: new Set(["MayVe_ESP32", "May_Ve_ESP32"]), MQTT_HOST: LOOPBACK, MQTT_BROKER: LOOPBACK };
 // Placeholder hợp lệ: "", "...", "CHANGE_ME…", "<…>"
 const PLACEHOLDER = /^(|\.\.\.|CHANGE_ME[\w-]*|<[^>]*>)$/i;
 // #define NAME "x"  |  NAME = "x"  |  NAME: "x"  |  "NAME": "x"  |  NAME=x (dòng .env)
@@ -43,6 +51,7 @@ function scanText(text) {
     if (m[4] !== undefined && /^[A-Z_][A-Z0-9_]*$/.test(value)) continue;
     if (m[4] !== undefined && /^(process\.env|args\.|\$\{)/.test(value)) continue;
     if (PLACEHOLDER.test(value)) continue;
+    if (PUBLIC_VALUES[m[1]]?.has(value)) continue;
     const line = text.slice(0, m.index).split("\n").length;
     hits.push({ name: m[1], line });
   }

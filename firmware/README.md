@@ -23,9 +23,9 @@ Code tham khảo cũ (ESP32 + Pico, repo CNC_Ploter) nằm trong `legacy/`.
 ```cpp
 #define WIFI_SSID   "..."
 #define WIFI_PASS   "..."
-#define MQTT_HOST   "192.168.1.10"
+#define MQTT_HOST   "..."   // IP máy chạy server (broker nhúng)
 #define MACHINE_ID  "cnc-01"
 #define MACHINE_TOKEN "..."   // lấy ở Quản trị → Máy CNC
 ```
 
-`node tools/check-secrets.js` (chạy trong `npm test` của server) báo lỗi nếu file nào ngoài `secrets.h` chứa `WIFI_PASSWORD`, `WIFI_PASS`, `SOFTAP_PASSWORD`, `MQTT_TOKEN`, `MQTT_PASSWORD`, `MQTT_PASS` hoặc `MACHINE_TOKEN` với giá trị khác placeholder (`"..."`, `"CHANGE_ME…"`, `"<…>"`).
+`node tools/check-secrets.js` (chạy trong `npm test` của server) báo lỗi nếu file nào ngoài `secrets.h` chứa `WIFI_PASSWORD`, `WIFI_PASS`, `SOFTAP_PASSWORD`, `MQTT_TOKEN`, `MQTT_PASSWORD`, `MQTT_PASS`, `MACHINE_TOKEN`, `WIFI_SSID`, `MQTT_BROKER` hoặc `MQTT_HOST` với giá trị khác placeholder (ngoại lệ: SSID SoftAP `MayVe_ESP32` của firmware HTTP, địa chỉ loopback) (`"..."`, `"CHANGE_ME…"`, `"<…>"`).
