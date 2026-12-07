@@ -3,7 +3,7 @@ server/data/
 *.log
 .env
 .DS_Store
-firmware/**/secrets.h
+**/secrets.h
 firmware/**/.pio/
 
 *.bak
