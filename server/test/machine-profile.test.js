@@ -29,6 +29,11 @@ test("feed trong JSON vượt trần firmware kẹp (MAX_SPEED_MM_S × 60) bị 
 test("ràng buộc giữa các trường thông số", () => {
   assert.equal(profile.rapidFeed, profile.defaultRapidMmS * 60, "rapidFeed phải đúng bằng G0 mặc định của firmware");
   assert.ok(profile.drawFeedDefault <= profile.drawFeedMax);
+  assert.ok(profile.defaultDrawingMm >= 1 && profile.defaultDrawingMm <= Math.min(profile.workArea.width, profile.workArea.height),
+    "kích thước bản vẽ mặc định phải nằm trong vùng máy");
+  const { DEFAULTS } = require("../src/converter");
+  assert.equal(DEFAULTS.widthMm, profile.defaultDrawingMm, "mặc định không còn bằng cả vùng máy");
+  assert.equal(DEFAULTS.heightMm, profile.defaultDrawingMm);
   assert.ok(profile.drawFeedMax <= profile.maxSpeedMmS * 60, "trần feed vẽ vượt tốc độ firmware cho phép");
   assert.ok(profile.controlledTravelMax <= profile.maxSpeedMmS * 60);
   const v = profile.drawFeedVerifiedMax;

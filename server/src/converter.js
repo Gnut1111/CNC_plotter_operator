@@ -9,8 +9,10 @@ const { profile: MACHINE, limitArea } = require("./machine-profile");
 const { estimateGcode } = require("./firmware-model");
 
 const DEFAULTS = {
-  widthMm: MACHINE.workArea.width, // kích thước bản vẽ mong muốn (giữ tỉ lệ ảnh)
-  heightMm: MACHINE.workArea.height,
+  // Kích thước bản vẽ mong muốn (giữ tỉ lệ ảnh). Mặc định nhỏ hơn vùng máy: vùng vẽ là giới hạn
+  // của máy, không phải khổ giấy (350 mm tràn tờ A4 210 × 297).
+  widthMm: MACHINE.defaultDrawingMm,
+  heightMm: MACHINE.defaultDrawingMm,
   detail: 10, // 1..10 — cao hơn = độ phân giải xử lý cao hơn, ít đơn giản hóa hơn
   threshold: "auto", // "auto" | "adaptive" | số 1..254
   invert: "auto", // "auto" | true | false

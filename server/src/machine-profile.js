@@ -10,6 +10,7 @@ const raw = JSON.parse(fs.readFileSync(PROFILE_PATH, "utf8"));
 const servo = Object.freeze({ ...raw.servo });
 const profile = Object.freeze({
   workArea: Object.freeze({ ...raw.workArea }),
+  defaultDrawingMm: raw.defaultDrawingMm, // cạnh bản vẽ mặc định; vùng vẽ là giới hạn máy, không phải khổ giấy
   stepsPerMm: Object.freeze({ ...raw.stepsPerMm }),
   maxSpeedMmS: raw.maxSpeedMmS,
   accelMmS2: raw.accelMmS2,
