@@ -232,10 +232,7 @@ Mình đề xuất **esp-mqtt**.
 
 ### 6.6 Toolchain
 
-Máy này đã có **core esp32 3.3.8** và thư viện `ESPAsyncWebServer`, `Async_TCP` (trong `d:\esp\libraries`), nhưng **không có `arduino-cli`** trên PATH và không tìm thấy bản đi kèm IDE. Hai cách xử lý:
-
-- (a) Tải `arduino-cli` bản portable về thư mục tạm, dùng lại core và thư viện đã cài. Cần bạn cho phép tải.
-- (b) Mình viết code, còn bạn bấm Verify trong Arduino IDE rồi gửi log lỗi.
+**Đã xử lý:** dùng `arduino-cli` đi kèm Arduino IDE 2.x (`<thư mục IDE>/resources/app/lib/backend/resources/arduino-cli.exe`) với `--config-file` của IDE (`~/.arduinoIDE/arduino-cli.yaml`), nên dùng lại core esp32 3.3.8 và thư viện đã cài trong sketchbook. FQBN ghi trong README của từng firmware.
 
 ---
 
@@ -257,7 +254,7 @@ Máy này đã có **core esp32 3.3.8** và thư viện `ESPAsyncWebServer`, `As
 4. **Trần feed vẽ của server:** giữ F900 (15 mm/s) như hiện tại, hay nâng lên F3000 mà web S3 đang vẽ thật? Rapid sẽ đặt 50 mm/s theo firmware. Có cần thêm số "draw feed tối đa đã kiểm chứng" vào `machine-profile.json` không?
 5. **Git:**
    - (a) Có commit các thay đổi đang dở trong `gcode-converter-main` trước không?
-   - (b) Repo hợp nhất đặt ở đâu? Đề xuất: `git init` ở `Do_an_KTHTMT/`, commit nguyên trạng hai thư mục làm mốc, rồi tạo branch `merge/mqtt-firmware`. Hay bạn có repo GitHub gốc của Pixel2Plot để clone về thay cho bản zip?
+   - (b) Repo hợp nhất đặt ở đâu? (Đã chốt: repo GitHub của nhóm, xem §9 mục 5.)
 6. **Thư viện MQTT:** dùng esp-mqtt (đề xuất) hay arduino-mqtt?
 7. **Toolchain:** cho phép tải `arduino-cli` portable (6.6a) hay bạn tự build (6.6b)?
 8. **Bỏ G28 tự động** cho job MQTT và dựa vào `G0 X0 Y0` + `M2` có sẵn trong file (6.4): đồng ý không?
@@ -274,7 +271,7 @@ Máy này đã có **core esp32 3.3.8** và thư viện `ESPAsyncWebServer`, `As
 | 4 | `drawFeedMax` 3000, `drawFeedDefault` 1800, `drawFeedVerifiedMax` null cho tới khi đo; `rapidFeed` 3000. Có `tools/feed-ladder.js`. |
 | 5 | (a) mốc firmware `b3c811101463e83c7d1d800a2740df39a05971a2`. (b) repo `Gnut1111/CNC_plotter_operator`, gcode-converter nhập bằng `git subtree add --prefix=gcode-converter` (không squash), branch `feat/mqtt-firmware` (theo CONTRIBUTING.md). Push branch + mở Pull Request, không commit thẳng `main`. |
 | 6 | arduino-mqtt (lwmqtt), task MQTT riêng ghim core 0, buffer ≥ 6 KB, publish có timeout, hàng đợi sự kiện tách khỏi `gcodeTask`. Đo khoảng cách nhịp tim lớn nhất khi vẽ nét dài; > 10 s thì dừng lại báo. |
-| 7 | Được tải `arduino-cli` portable, trỏ `directories.data` / `user` về Arduino15 và `d:\esp`. |
+| 7 | Dùng `arduino-cli` đi kèm Arduino IDE với cấu hình của IDE (dùng lại core 3.3.8 và thư viện đã cài). FQBN đầy đủ ghi trong README của từng firmware. Firmware HTTP mốc giữ `PartitionScheme=default`; firmware MQTT dùng bảng phân vùng lớn hơn. |
 | 8 | Bỏ G28 tự động cho job MQTT; luôn nâng bút ở cuối job, khi STOP và khi CANCEL. Lệnh lẻ qua Serial/cmd giữ G28. |
 | 9 | Jog qua MQTT: chỉ khi IDLE, qua soft limit. Core 0 tính đích bằng số bước nguyên `posSteps + round(delta_mm × bước/mm)`, gửi `G90 G1` với số mm sao cho `(long)(mm × bước/mm) == target`; có test dò toàn bộ vị trí Y. Không dùng G91. |
 | 10 | Firmware MQTT quét file trước `FILE_OK`: có G91 → `FILE_ERROR` với `error: "G91_NOT_ALLOWED"`. |
