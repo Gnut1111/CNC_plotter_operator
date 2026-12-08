@@ -112,7 +112,7 @@ function provision() {
       if (config.demoMode) insertUser.run("user", bcrypt.hashSync("user123", 10), "user");
       const insertMachine = db.prepare("INSERT INTO machines (id, name, token, work_width, work_height) VALUES (?, ?, ?, ?, ?)");
       insertMachine.run("cnc-01", "Máy vẽ thật #1", config.demoMode ? "cnc-01-token" : newToken(), config.workArea.width, config.workArea.height);
-      insertMachine.run("sim-01", "Máy giả lập #1", config.demoMode ? "sim-01-token" : newToken(), config.workArea.width, config.workArea.height);
+      insertMachine.run("sim-01", "Máy vẽ giả lập", config.demoMode ? "sim-01-token" : newToken(), config.workArea.width, config.workArea.height);
       db.exec("COMMIT");
     } catch (err) {
       db.exec("ROLLBACK");
