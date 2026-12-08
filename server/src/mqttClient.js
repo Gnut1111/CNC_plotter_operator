@@ -8,6 +8,7 @@ const client = mqtt.connect(process.env.MQTT_URL || `mqtt://127.0.0.1:${config.m
   username: config.serverMqttUser,
   password: config.serverMqttPass,
   reconnectPeriod: 2000,
+  queueQoSZero: false,
 });
 
 client.on("connect", () => console.log("[mqtt] server client connected"));

@@ -7,6 +7,7 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 // Trạng thái phiên được bấm Tạm dừng — giống PAUSABLE trong server/src/dispatcher.js (C3).
 const PAUSABLE = ["SENDING", "READY", "DRAWING"];
+const INSPECTION_NOTICE = "Đang chờ người tại máy kiểm tra giấy và xác nhận máy sẵn sàng.";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const machineLabel = (name) => {
   const clean = String(name || "").trim();
@@ -17,7 +18,7 @@ const machineLabel = (name) => {
 const STATUS_VI = {
   QUEUED: "Hàng đợi", SENDING: "Đang truyền", READY: "Sẵn sàng", DRAWING: "Đang vẽ", PAUSED: "Tạm dừng",
   COMPLETED: "Hoàn thành", CANCELLED: "Đã hủy", FAILED: "Lỗi",
-  CANCEL_REQUESTED: "Chờ dừng", WAIT_PAPER: "Chờ giấy", INSPECTION: "Chờ kiểm tra giấy", IDLE: "Sẵn sàng", OFFLINE: "Mất kết nối", RECEIVING: "Nhận file", HOMING: "Về gốc", ERROR: "Lỗi máy", BOOT: "Khởi động",
+  CANCEL_REQUESTED: "Chờ dừng", WAIT_PAPER: "Chờ giấy", INSPECTION: "Chờ kiểm tra máy", IDLE: "Sẵn sàng", OFFLINE: "Mất kết nối", RECEIVING: "Nhận file", HOMING: "Về gốc", ERROR: "Lỗi máy", BOOT: "Khởi động",
 };
 const badge = (s) => `<span class="badge ${esc(s)}">${esc(STATUS_VI[s] || s)}</span>`;
 
@@ -614,7 +615,7 @@ function updateStepGuide() {
     nextStepGuide.hidden = false;
     nextStepGuide.classList.add("guide-warn");
     guideText.textContent = !machine.online ? "Bản vẽ sẽ chờ máy kết nối." :
-      machine.needs_inspection ? "Bản vẽ sẽ chờ người tại máy kiểm tra giấy." : "Bản vẽ sẽ chờ đặt giấy.";
+      machine.needs_inspection ? INSPECTION_NOTICE : "Bản vẽ sẽ chờ đặt giấy.";
   } else {
     nextStepGuide.hidden = true;
   }
@@ -696,7 +697,8 @@ function renderActiveJobBar() {
   $("#activeJobPercent").textContent = `${pct}%`;
 
   const btn = (act, label, cls = "") => `<button type="button" class="small ${cls}" data-quick-job="${current.id}" data-act="${act}">${label}</button>`;
-  const canControl = liveConnected && trackingReady && !current.cancel_requested && (current.machine_online || current.status === "QUEUED");
+  const canControl = liveConnected && trackingReady && !current.cancel_requested && !current.control_deadline
+    && current.machine_online;
   const actions = [
     canControl && PAUSABLE.includes(current.status) && btn("pause", "Tạm dừng"),
     canControl && current.status === "PAUSED" && btn("resume", "Tiếp tục"),
@@ -725,9 +727,7 @@ $("#activeJobBar")?.addEventListener("click", async (e) => {
     const { job } = await api(`/jobs/${id}/${act}`, { method: "POST" });
     if (app.session !== session || version !== jobVersion) return;
     onJobStatus(job);
-    const message = act === "cancel" ? (jobNotice(job) || "Đã hủy lượt đang chờ.") :
-      `Đã gửi lệnh ${act === "pause" ? "tạm dừng" : "tiếp tục"}.`;
-    toast(`Phiên #${id}: ${message}`, job.cancel_requested ? "warn" : "ok");
+    if (act === "cancel") toast(`Phiên #${id}: ${jobNotice(job) || "Đã hủy bản vẽ."}`, job.cancel_requested ? "warn" : "ok");
   } catch (err) {
     toast(err.message, "err");
   } finally {
@@ -1440,32 +1440,52 @@ async function loadJobs() {
 
 $("#allJobs").onchange = () => loadJobs().catch((err) => toast(err.message, "err"));
 
+function displayJobError(message) {
+  if (message?.startsWith("Máy báo rảnh nhưng chưa xác nhận phiên đã kết thúc.")) {
+    return "Bản vẽ bị gián đoạn. Hàng đợi tạm dừng để người tại máy kiểm tra giấy. Khi máy sẵn sàng, hãy gửi lại bản vẽ để vẽ từ đầu.";
+  }
+  if (/^Máy báo lỗi file: (TIMEOUT$|MISSING_CHUNK )/.test(message || "")) {
+    return "Máy chưa nhận đủ bản vẽ. Hãy gửi lại khi máy sẵn sàng.";
+  }
+  return message || "";
+}
+
 function jobNotice(job) {
   const machine = app.machines.find((m) => m.id === job.machine_id);
   const online = machine?.online ?? job.machine_online;
   const state = machine?.state ?? job.machine_state;
   if (job.cancel_requested) return online
     ? "Đang chờ máy xác nhận dừng."
-    : "Chưa xác nhận dừng · máy mất kết nối. Nếu cần dừng ngay, dùng nút Stop tại máy.";
+    : "Máy mất kết nối. Lệnh hủy vẫn đang chờ và máy có thể còn vẽ.";
   if (job.status === "QUEUED") {
     const ahead = job.ahead > 0 ? ` Có ${job.ahead} lượt trước bạn.` : "";
     const wait = !online ? "Đang chờ máy kết nối." : (machine?.needs_inspection ?? job.needs_inspection)
-      ? "Đang chờ người tại máy kiểm tra giấy."
-      : state === "WAIT_PAPER" ? "Đang chờ giấy." : "Đã vào hàng đợi.";
+      ? INSPECTION_NOTICE
+      : state === "WAIT_PAPER" ? "Đang chờ giấy." : "Bản vẽ đang chờ đến lượt.";
     return wait + ahead;
   }
   if (["SENDING", "READY", "DRAWING", "PAUSED"].includes(job.status)) {
-    if (!online) return "Máy mất kết nối. Đây là tiến độ đã nhận gần nhất.";
+    if (job.control_action) {
+      const command = job.control_action === "PAUSE" ? "tạm dừng" : "tiếp tục";
+      const connection = online ? "" : " Máy đang mất kết nối.";
+      if (job.control_deadline) return `Đang chờ máy xác nhận ${command}.${connection}`;
+      if (job.control_issue === "REJECTED") return `Máy từ chối lệnh ${command}. Xem nhật ký phiên để biết lý do.`;
+      if (job.control_issue) return `Chưa xác nhận được lệnh ${command}.${connection} Kiểm tra trạng thái máy trước khi thử lại.`;
+    }
+    if (!online) return job.status === "SENDING"
+      ? "Mất kết nối khi đang gửi bản vẽ. Hãy đợi máy kết nối lại."
+      : "Máy mất kết nối. Tiến độ sẽ cập nhật khi máy kết nối lại.";
     if (state === "WAIT_PAPER") return "Đang chờ người tại máy đặt giấy.";
   }
-  return job.error || "";
+  return displayJobError(job.error);
 }
 
 function jobRow(j) {
   const btn = (action, label, cls = "") => `<button class="small ${cls}" data-job="${j.id}" data-act="${action}" ${pendingJobActions.has(j.id) ? "disabled" : ""}>${label}</button>`;
+  const canControl = liveConnected && j.machine_online && !j.cancel_requested && !j.control_deadline;
   const actions = [
-    liveConnected && j.machine_online && !j.cancel_requested && PAUSABLE.includes(j.status) && btn("pause", "Tạm dừng"),
-    liveConnected && j.machine_online && !j.cancel_requested && j.status === "PAUSED" && btn("resume", "Tiếp tục"),
+    canControl && PAUSABLE.includes(j.status) && btn("pause", "Tạm dừng"),
+    canControl && j.status === "PAUSED" && btn("resume", "Tiếp tục"),
     !j.cancel_requested && (liveConnected || j.status === "QUEUED") && !["COMPLETED", "CANCELLED", "FAILED"].includes(j.status) && btn("cancel", "Hủy", "danger"),
     `<button class="small ghost btn-detail" type="button" data-details="${j.id}">Chi tiết</button>`,
   ].filter(Boolean).join(" ");
@@ -1490,17 +1510,25 @@ const EVENT_VI = {
   QUEUED: "Đã vào hàng đợi",
   SENDING: "Đang truyền bản vẽ",
   FILE_SENT: "Đã gửi dữ liệu bản vẽ",
+  FILE_ERROR: "Máy không nhận được bản vẽ",
   FILE_OK: "Máy đã nhận đầy đủ dữ liệu",
   JOB_READY: "Máy sẵn sàng vẽ",
   JOB_START: "Bắt đầu vẽ",
   JOB_DONE: "Hoàn thành bản vẽ",
   JOB_FAILED: "Lỗi trong quá trình vẽ",
+  CMD_PAUSE: "Đã yêu cầu tạm dừng",
+  CMD_RESUME: "Đã yêu cầu tiếp tục",
+  PAUSE_CONFIRMED: "Máy xác nhận đã tạm dừng",
+  RESUME_CONFIRMED: "Máy xác nhận đã tiếp tục",
+  CONTROL_TIMEOUT: "Hết thời gian chờ máy xác nhận",
+  CONTROL_SEND_ERROR: "Không gửi được lệnh điều khiển",
+  CONTROL_REJECTED: "Máy từ chối lệnh điều khiển",
   PAUSED: "Đã tạm dừng",
   RESUMED: "Đã tiếp tục vẽ",
   CANCEL_REQUESTED: "Đã yêu cầu hủy, đang chờ máy xác nhận",
-  CANCELLED_IN_QUEUE: "Đã rút phiên khỏi hàng đợi",
+  CANCELLED_IN_QUEUE: "Đã hủy bản vẽ đang chờ",
   CANCELLED: "Máy xác nhận đã dừng phiên",
-  JOB_INTERRUPTED: "Phiên bị gián đoạn, cần kiểm tra giấy",
+  JOB_INTERRUPTED: "Bản vẽ bị gián đoạn, cần kiểm tra giấy tại máy",
 };
 
 function formatTimeOnly(value) {
@@ -1569,7 +1597,7 @@ async function loadJobDetails(id) {
                 <time class="timeline-time tabular-nums">${formatTimeOnly(event.created_at)}</time>
                 <div class="timeline-desc-wrap">
                   <span class="timeline-desc">${esc(EVENT_VI[event.event] || STATUS_VI[event.event] || event.event)}</span>
-                  ${event.detail ? `<span class="timeline-detail">${esc(event.detail)}</span>` : ""}
+                  ${event.detail ? `<span class="timeline-detail">${esc(displayJobError(event.detail))}</span>` : ""}
                 </div>
               </li>
             `).join("")}
@@ -1641,7 +1669,7 @@ async function loadAdmin() {
     <td><code>${esc(m.id)}</code></td><td><strong>${esc(m.name)}</strong></td><td>${badge(m.needs_inspection && m.online ? "INSPECTION" : m.state)}${m.enabled ? "" : " · Tắt"}</td>
     <td class="tabular-nums">${m.work_width}×${m.work_height}</td><td><button type="button" class="small ghost" data-m="${esc(m.id)}" data-a="show-token">Xem token</button></td>
     <td class="col-actions"><div class="admin-row-actions">${m.needs_inspection && m.online && m.state === "IDLE"
-          ? `<button class="small" data-m="${esc(m.id)}" data-a="inspection">Xác nhận đã kiểm tra giấy</button>` : ""}
+          ? `<button class="small" data-m="${esc(m.id)}" data-a="inspection">Xác nhận đã kiểm tra máy</button>` : ""}
         <button class="small ghost" data-m="${esc(m.id)}" data-a="home" ${m.enabled && m.online && ["IDLE", "ERROR"].includes(m.state) ? "" : "disabled"}>Về gốc</button>
         <button class="small ghost" data-m="${esc(m.id)}" data-a="token">Đổi token</button>
         <button class="small ${m.enabled ? "danger" : "ghost"}" data-m="${esc(m.id)}" data-a="toggle" data-en="${m.enabled}">${m.enabled ? "Tắt" : "Bật"}</button></div></td></tr>`).join("");
@@ -1682,9 +1710,9 @@ $("#admMachines").addEventListener("click", async (e) => {
       return;
     }
     if (b.dataset.a === "inspection") {
-      if (!confirm("Bạn đã kiểm tra giấy và vùng vẽ tại máy? Lượt kế tiếp có thể bắt đầu ngay.")) return;
+      if (!confirm("Xác nhận đã dọn bản vẽ dở, kiểm tra giấy và đưa máy về vị trí bắt đầu. Bản vẽ tiếp theo có thể bắt đầu ngay.")) return;
       await api(`/admin/machines/${b.dataset.m}/inspection`, { method: "POST" });
-      toast("Đã xác nhận kiểm tra giấy.", "ok");
+      toast("Đã xác nhận kiểm tra máy.", "ok");
     }
     if (b.dataset.a === "home") { await api(`/admin/machines/${b.dataset.m}/home`, { method: "POST" }); toast("Đã gửi lệnh về gốc", "ok"); }
     if (b.dataset.a === "token" && confirm("Cấp token mới? Máy phải cập nhật token mới mới kết nối lại được.")) {
@@ -1867,7 +1895,7 @@ function connectWs() {
     }
     if (type === "job.status") onJobStatus(data);
     if (type === "job.completed") toast(`Phiên #${data.id} (${data.drawing_name}) đã vẽ xong`, "ok", `job-${data.id}-completed`);
-    if (type === "job.failed") toast(`Phiên #${data.id} lỗi: ${data.error}`, "err", `job-${data.id}-failed`);
+    if (type === "job.failed") toast(`Phiên #${data.id}: ${displayJobError(data.error)}`, "err", `job-${data.id}-failed`);
   };
 }
 

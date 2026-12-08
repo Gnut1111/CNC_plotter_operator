@@ -13,13 +13,14 @@
 | `password` | token máy (Admin cấp ở trang Quản trị) |
 | Keep-alive | 30 s |
 | LWT (Last Will) | topic `cnc/<id>/status`, payload `{"state":"OFFLINE","event":"LWT"}`, QoS 1 |
-| QoS | 1 cho mọi bản tin |
+| QoS | 1 mặc định. Riêng server gửi `PAUSE` và `RESUME` bằng QoS 0, tắt hàng đợi ngoại tuyến |
 | Clean session | `true` (xem dưới) |
 
 **Clean session = true, việc gửi lại lệnh do server làm.** Broker xóa subscription và không giữ lệnh khi máy rớt mạng, nên lệnh gửi trong lúc máy mất mạng sẽ mất. Không dùng session bền vì broker sẽ giao lại lệnh cũ một cách mù quáng. Ví dụ: máy mất mạng 10 phút, kết nối lại và nhận `CANCEL` của một phiên đã xong từ lâu. Server biết phiên nào còn sống (CSDL, watchdog nhịp tim, trạng thái máy), nên server quyết định gửi lại. Hai lớp bảo vệ:
 
 - Máy từ chối mọi lệnh có `jobId` không khớp phiên đang chạy (sự kiện `CMD_REJECTED`, §3).
-- Khi nhận `RECONNECTED`, server gửi lại lệnh còn treo của máy đó, nếu lệnh còn hợp lệ.
+- Server gửi lại `CANCEL` khi máy báo về đúng phiên đang chờ hủy, kể cả sau khi kết nối lại.
+- `PAUSE` và `RESUME` được gửi một lần. Web đợi trạng thái `PAUSED` hoặc `DRAWING` từ đúng máy và đúng phiên. Sau 10 giây nếu thiếu xác nhận, web giữ trạng thái đã biết và báo chưa xác nhận. Người dùng kiểm tra trạng thái máy trước khi gửi lệnh mới.
 
 Máy subscribe lại `cmd` và `file` sau **mỗi** lần kết nối.
 
@@ -106,13 +107,13 @@ Trường tùy chọn (server bỏ qua trường nó không biết):
 | `JOB_DONE` | vẽ xong | phiên → `COMPLETED`, web nhận `job.completed` |
 | `CANCELLED` | đã hủy theo lệnh | phiên → `CANCELLED` |
 | `ERROR` | E-Stop, chạm Limit… (kèm `error`). Máy hiện chưa có hai thứ này; firmware báo `"STOPPED_LOCALLY"` (gõ `STOP` qua USB lúc đang vẽ) và `"QUEUE_TIMEOUT"` | phiên → `FAILED`, máy → `ERROR`. Thoát bằng `HOME` |
-| `RECONNECTED` | có mạng lại sau khi rớt | cập nhật trạng thái; gửi lại lệnh còn treo của máy nếu còn hợp lệ (§1) |
-| `CMD_REJECTED` | lệnh sai `jobId` hoặc không nhận ở trạng thái hiện tại (kèm `error`) | ghi log; không đổi trạng thái phiên |
+| `RECONNECTED` | có mạng lại sau khi rớt | cập nhật trạng thái; gửi lại lệnh hủy còn hiệu lực (§1) |
+| `CMD_REJECTED` | lệnh sai `jobId` hoặc không nhận ở trạng thái hiện tại (kèm `error`) | nếu khớp lệnh đang chờ thì ghi log và báo từ chối trên web, giữ trạng thái phiên |
 
 - Khi `DRAWING`, gửi `progress` (0–100) mỗi khi tăng ≥ 2 %.
 - Mỗi khi `state` đổi phải gửi một bản tin.
 - Khi máy rảnh, gửi rõ `"jobId": null` trong bản tin `IDLE`. Sau một phiên, phát sự kiện kết thúc kèm mã phiên trước khi báo `IDLE`.
-- Khi có mạng lại, gửi bù sự kiện kết thúc trước bản tin trạng thái đồng bộ. Nếu khởi động lại và mất file đang chạy, báo `IDLE` với `jobId: null` và sự kiện `READY`. Server đánh dấu phiên bị gián đoạn và chờ quản trị viên xác nhận đã kiểm tra giấy trước khi giao việc tiếp.
+- Khi có mạng lại, gửi bù sự kiện kết thúc trước bản tin trạng thái đồng bộ. Nếu khởi động lại và mất file đang chạy, báo `IDLE` với `jobId: null` và sự kiện `READY`. Server đánh dấu phiên bị gián đoạn và tạm giữ hàng đợi. Quản trị viên mở lại hàng đợi khi người tại máy đã kiểm tra bản vẽ dở, giấy và gốc X/Y.
 - Khi mất mạng giữa một lượt, lệnh Hủy đợi máy kết nối lại. ESP chỉ phát `CANCELLED` sau khi đã dừng và nâng bút. Server chỉ xác nhận hủy khi nhận được sự kiện này kèm đúng mã phiên.
 - Mất Wi-Fi khi đang vẽ: **vẽ tiếp từ file cục bộ**; các sự kiện phát sinh (vd `JOB_DONE`) được **lưu lại và gửi bù** khi kết nối lại.
 

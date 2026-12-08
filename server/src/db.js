@@ -84,6 +84,9 @@ CREATE TABLE IF NOT EXISTS job_events (
 for (const [table, column, type] of [
   ["jobs", "request_key", "TEXT"],
   ["jobs", "cancel_requested", "INTEGER NOT NULL DEFAULT 0"],
+  ["jobs", "control_action", "TEXT"],
+  ["jobs", "control_deadline", "INTEGER"],
+  ["jobs", "control_issue", "TEXT"],
   ["machines", "needs_inspection", "INTEGER NOT NULL DEFAULT 0"],
 ]) {
   if (!db.prepare(`PRAGMA table_info(${table})`).all().some((field) => field.name === column)) {
@@ -109,7 +112,7 @@ function provision() {
       if (config.demoMode) insertUser.run("user", bcrypt.hashSync("user123", 10), "user");
       const insertMachine = db.prepare("INSERT INTO machines (id, name, token, work_width, work_height) VALUES (?, ?, ?, ?, ?)");
       insertMachine.run("cnc-01", "Máy vẽ thật #1", config.demoMode ? "cnc-01-token" : newToken(), config.workArea.width, config.workArea.height);
-      insertMachine.run("sim-01", "Máy giả lập #1", config.demoMode ? "sim-01-token" : newToken(), config.workArea.width, config.workArea.height);
+      insertMachine.run("sim-01", "Máy vẽ giả lập", config.demoMode ? "sim-01-token" : newToken(), config.workArea.width, config.workArea.height);
       db.exec("COMMIT");
     } catch (err) {
       db.exec("ROLLBACK");
