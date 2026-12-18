@@ -9,7 +9,8 @@ _cnc_alive() { [ -f "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null; }
 
 cnc-start() {
   if _cnc_alive "$CNC_RUN/server.pid"; then echo "Server đang chạy (pid $(cat "$CNC_RUN/server.pid"))"; return; fi
-  (cd "$CNC_DIR/server" && nohup node src/index.js >"$CNC_RUN/server.log" 2>&1 & echo $! >"$CNC_RUN/server.pid")
+  # Chỉ đưa riêng lệnh node ra nền để $! là PID của node, không phải của shell bọc ngoài.
+  (cd "$CNC_DIR/server" || exit; nohup node src/index.js >"$CNC_RUN/server.log" 2>&1 & echo $! >"$CNC_RUN/server.pid")
   sleep 3
   if _cnc_alive "$CNC_RUN/server.pid"; then echo "Server: http://127.0.0.1:3000"
   else echo "Server không lên được:"; grep -v Warning "$CNC_RUN/server.log" | tail -5; fi
@@ -42,7 +43,8 @@ _cnc_sim_token() {
 # Máy giả lập sim-01.
 cnc-sim() {
   if _cnc_alive "$CNC_RUN/sim.pid"; then echo "Giả lập đang chạy (pid $(cat "$CNC_RUN/sim.pid"))"; return; fi
-  (cd "$CNC_DIR/simulator" && nohup node sim.js --id sim-01 --token "$(_cnc_sim_token)" >"$CNC_RUN/sim.log" 2>&1 & echo $! >"$CNC_RUN/sim.pid")
+  local token; token="$(_cnc_sim_token)"
+  (cd "$CNC_DIR/simulator" || exit; nohup node sim.js --id sim-01 --token "$token" >"$CNC_RUN/sim.log" 2>&1 & echo $! >"$CNC_RUN/sim.pid")
   sleep 2
   if _cnc_alive "$CNC_RUN/sim.pid"; then echo "Giả lập sim-01 đang chạy"; else echo "Giả lập không lên được:"; tail -5 "$CNC_RUN/sim.log"; fi
 }

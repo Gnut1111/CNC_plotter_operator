@@ -333,6 +333,8 @@ function connectSim({ mqttLib, url, id, token, heartbeatMs = HEARTBEAT_MS, ...op
   sim.boot();
   client = mqttLib.connect(url, {
     clientId: id, username: id, password: token, clean: true, reconnectPeriod: 2000,
+    // Bị broker từ chối (máy bị tắt/đổi token) vẫn thử lại, để bật lại máy là sim tự vào.
+    reconnectOnConnackError: true,
     will: { topic: T.status, payload: JSON.stringify(LWT), qos: 1, retain: false },
   });
   // cleanSession = true: subscribe lại sau MỖI lần kết nối, rồi mới gửi bù + bản tin đồng bộ
