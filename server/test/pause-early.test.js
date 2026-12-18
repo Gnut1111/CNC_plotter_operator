@@ -201,7 +201,7 @@ test("Command confirmation, lost connection and inspection cover a job end to en
   assert.equal(sendFailed.error, "Máy chưa nhận đủ bản vẽ. Hãy gửi lại khi máy sẵn sàng.");
   assert.ok((await details(user, incomplete.id)).events.some((e) => e.event === "FILE_ERROR" && e.detail === "TIMEOUT"));
 
-  // Reset giữa phiên: phiên sau bị giữ lại đến khi quản trị viên xác nhận.
+  // Reset giữa phiên: phiên dở về hàng đợi (đứng trước phiên sau), chờ quản trị viên xác nhận rồi vẽ lại từ đầu.
   const interrupted = await enqueue();
   await waitStatus(user, interrupted.id, "SENDING");
   await status({ state: "DRAWING", jobId: interrupted.id, progress: 20 });
@@ -209,10 +209,47 @@ test("Command confirmation, lost connection and inspection cover a job end to en
   assert.equal((await inspect()).status, 409);
   const queued = await enqueue();
   await status({ state: "IDLE", jobId: null, event: "READY" });
-  const failed = await waitStatus(user, interrupted.id, "FAILED");
-  assert.equal(failed.needs_inspection, 1);
-  assert.match(failed.error, /kiểm tra giấy.*vẽ từ đầu/);
+  const requeued = await waitStatus(user, interrupted.id, "QUEUED");
+  assert.equal(requeued.needs_inspection, 1);
+  assert.equal(requeued.progress, 0);
+  assert.ok((await details(user, interrupted.id)).events.some((e) => e.event === "JOB_REQUEUED"));
   assert.equal((await details(user, queued.id)).job.status, "QUEUED");
   assert.equal((await inspect()).status, 200);
-  await waitStatus(user, queued.id, "SENDING");
+  await waitStatus(user, interrupted.id, "SENDING");
+  assert.equal((await details(user, queued.id)).job.status, "QUEUED");
+  await waitFor(() => pushed.some(({ type, data }) => type === "job.restarted" && data.id === interrupted.id), "popup đã vẽ lại (job.restarted)");
+  assert.ok(!pushed.some(({ type, data }) => type === "job.restarted" && data.id === queued.id));
+
+  // Quản trị viên tắt máy giữa lúc vẽ: máy phải dừng ngay, phiên về hàng đợi, không bị coi là đã hủy.
+  await status({ state: "DRAWING", jobId: interrupted.id, progress: 40 });
+  await waitStatus(user, interrupted.id, "DRAWING");
+  const cancelsBefore = cmds.filter((c) => c.cmd === "CANCEL" && c.jobId === interrupted.id).length;
+  const stopOnCancel = (topic, buf) => {
+    const c = topic.endsWith("/cmd") && JSON.parse(buf);
+    if (c?.cmd !== "CANCEL" || c.jobId !== interrupted.id) return;
+    status({ state: "IDLE", jobId: interrupted.id, progress: 40, event: "CANCELLED" })
+      .then(() => status({ state: "IDLE", jobId: null })).catch(() => {});
+  };
+  machine.on("message", stopOnCancel);
+  const disable = (enabled) => api("/admin/machines/cnc-01", { session: admin, method: "PATCH", body: { enabled } });
+  assert.equal((await disable(false)).status, 200);
+  machine.off("message", stopOnCancel);
+  assert.ok(cmds.filter((c) => c.cmd === "CANCEL" && c.jobId === interrupted.id).length > cancelsBefore, "máy phải nhận CANCEL trước khi bị ngắt");
+  let stopped = await waitStatus(user, interrupted.id, "QUEUED");
+  assert.equal(stopped.progress, 0);
+  assert.equal(stopped.needs_inspection, 1);
+  await waitFor(() => pushed.some(({ type, data }) => type === "job.requeued" && data.id === interrupted.id), "popup vẽ lại (job.requeued)");
+  assert.ok((await details(user, interrupted.id)).events.some((e) => e.event === "MACHINE_STOPPED"));
+
+  // Lệnh hủy không tới máy (máy vẫn vẽ file cũ khi bật lại): server không nhận tiến độ, gửi CANCEL lại.
+  assert.equal((await disable(true)).status, 200);
+  await connectMachine();
+  const cancelsAfter = cmds.filter((c) => c.cmd === "CANCEL" && c.jobId === interrupted.id).length;
+  await status({ state: "DRAWING", jobId: interrupted.id, progress: 90 });
+  await waitCmd((c) => c.cmd === "CANCEL" && c.jobId === interrupted.id
+    && cmds.filter((x) => x.cmd === "CANCEL" && x.jobId === interrupted.id).length > cancelsAfter, "CANCEL khi máy vẽ tiếp phiên cũ");
+  stopped = (await details(user, interrupted.id)).job;
+  assert.equal(stopped.status, "QUEUED");
+  assert.equal(stopped.progress, 0);
+  assert.equal(stopped.needs_inspection, 1);
 });

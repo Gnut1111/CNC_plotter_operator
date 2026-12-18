@@ -96,7 +96,7 @@ test("a crossing keeps the same four arms in two pen-down trails", async () => {
     <rect width="100" height="100" fill="white"/>
     <path d="M10 50h80 M50 10v80" stroke="black" stroke-width="3"/>
   </svg>`)).png().toBuffer();
-  const { stats, gcode } = await convert(image, { mode: "centerline", smoothing: 0 }, area);
+  const { stats, gcode } = await convert(image, { mode: "centerline", smoothing: 0, frame: false }, area);
   assert.equal(stats.paths, 2);
   const inkMoves = [...gcode.matchAll(/^G1 X([\d.]+) Y([\d.]+)/gm)].map(([, x, y]) => [+x, +y]);
   assert.ok(inkMoves.length >= 4);
@@ -124,4 +124,34 @@ test("the fast profile only returns its own verified result", async () => {
   const result = await autoTune(image, {}, area, "fast");
   assert.deepEqual(result.candidates.map(({ id }) => id), ["fast"]);
   assert.ok(result.verified > 0 && result.tried > result.verified);
+});
+
+test("the border frame is drawn first, closed, inside the work area and excluded from scoring", async () => {
+  const image = await readFile(join(__dirname, "../../docs/samples/lineart.png"));
+  const framed = await convert(image, { widthMm: 80, heightMm: 60, frame: true }, area);
+  const plain = await convert(image, { widthMm: 80, heightMm: 60, frame: false }, area);
+  assert.equal(framed.stats.frame, true);
+  assert.equal(plain.stats.frame, false);
+  const firstPath = framed.gcode.split(framed.params.penDown)[1].split(framed.params.penUp)[0];
+  const corners = [...firstPath.matchAll(/G1 X([\d.]+) Y([\d.]+)/g)].map(([, x, y]) => [+x, +y]);
+  assert.equal(corners.length, 4);
+  assert.deepEqual(corners.at(-1), [...framed.gcode.split("; Khung vien kiem tra may\n")[1].match(/G0 X([\d.]+) Y([\d.]+)/).slice(1).map(Number)]);
+  assert.equal(framed.stats.score, plain.stats.score);
+  assert.ok(framed.stats.seconds > plain.stats.seconds);
+  assert.ok(framed.gcode.includes(plain.gcode.split("\n").slice(7, -2).join("\n")), "image strokes unchanged");
+});
+
+test("trace is mandatory: pen-up run to the farthest X Y, then home, then draw", async () => {
+  const image = await readFile(join(__dirname, "../../docs/samples/lineart.png"));
+  const traced = await convert(image, { widthMm: 80, heightMm: 60, trace: false }, area);
+  assert.equal(traced.stats.trace, true);
+  const lines = traced.gcode.split("\n");
+  const firstDown = lines.indexOf(traced.params.penDown);
+  const before = lines.slice(0, firstDown).filter((l) => /^G[01] X/.test(l));
+  const maxes = [0, 0];
+  for (const [, x, y] of traced.gcode.matchAll(/^G1? X([\d.]+) Y([\d.]+)/gm)) {
+    maxes[0] = Math.max(maxes[0], +x); maxes[1] = Math.max(maxes[1], +y);
+  }
+  assert.match(before[0], new RegExp(`X${maxes[0]} Y${maxes[1]}$`));
+  assert.match(before[1], /X0 Y0$/);
 });

@@ -16,6 +16,10 @@ const removeUser = db.prepare("DELETE FROM sessions WHERE user_id = ?");
 const removeExpired = db.prepare("DELETE FROM sessions WHERE expires_at <= ? OR last_seen <= ?");
 const touch = db.prepare("UPDATE sessions SET last_seen = ? WHERE id = ? AND last_seen <= ?");
 
+// Cookie phiên gắn với tên miền (link tunnel đổi mỗi lần bật), nên phiên còn sót lại sau khi khởi động
+// lại server không dùng được nữa mà vẫn chặn đăng nhập ("đang đăng nhập ở thiết bị khác"). Dọn khi khởi động.
+db.exec("DELETE FROM sessions");
+
 function requestSessionId(req) {
   const cookie = (req.headers.cookie || "").split(/;\s*/).find((part) => part.startsWith(cookieName + "="));
   const value = cookie?.slice(cookieName.length + 1);
@@ -36,7 +40,8 @@ function createSession(req, res, userId) {
   if (!insert.run(id, userId, now + sessionMs, now).changes) {
     return { conflict: "Tài khoản đang đăng nhập trên thiết bị khác. Hãy đăng xuất ở đó hoặc nhờ quản trị viên thu hồi phiên." };
   }
-  res.cookie(cookieName, value, { ...cookieOptions(req), maxAge: sessionMs });
+  // Cookie phiên (không maxAge): trình duyệt đóng là mất. Hạn 8 giờ vẫn do máy chủ kiểm soát.
+  res.cookie(cookieName, value, cookieOptions(req));
   return { context: sessionContext(id) };
 }
 
@@ -48,6 +53,10 @@ function logout(req, res) {
   const id = requestSessionId(req);
   if (id) remove.run(id);
   res.clearCookie(cookieName, cookieOptions(req));
+}
+
+function endSession(id) {
+  if (id) remove.run(id);
 }
 
 function getSession(id) {
@@ -75,4 +84,4 @@ function sameOrigin(req, protocol) {
   return origin === `${protocol}://${req.headers.host}`;
 }
 
-module.exports = { createSession, getSession, logout, recordActivity, requestSessionId, revokeUserSessions, sameOrigin, sessionContext };
+module.exports = { createSession, endSession, getSession, logout, recordActivity, requestSessionId, revokeUserSessions, sameOrigin, sessionContext };

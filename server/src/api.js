@@ -12,6 +12,7 @@ const { addPasswordUser } = require("./accounts");
 const { getSession, revokeUserSessions } = require("./sessions");
 const { disconnectMachine } = require("./mqttBroker");
 const { convert, DEFAULTS } = require("./converter");
+const { withEta } = require("./eta");
 const { profile, machineArea, areaError, validateGcode } = require("./machine-profile");
 const { tuneInWorker } = require("./tune-worker");
 const dispatcher = require("./dispatcher");
@@ -180,11 +181,13 @@ router.get("/jobs", (req, res) => {
   const rows = db.prepare(`
     SELECT j.*, d.name AS drawing_name, u.username, m.name AS machine_name,
       m.online AS machine_online, m.state AS machine_state, m.needs_inspection,
+      d.gcode_path AS _gcode_path,
+      CASE WHEN json_valid(d.stats) THEN json_extract(d.stats, '$.seconds') END AS total_seconds,
       (SELECT COUNT(*) FROM jobs q WHERE q.machine_id = j.machine_id AND q.id < j.id
         AND q.status IN ('QUEUED','SENDING','READY','DRAWING','PAUSED')) AS ahead
     FROM jobs j JOIN drawings d ON d.id = j.drawing_id JOIN users u ON u.id = j.user_id JOIN machines m ON m.id = j.machine_id
     ${all ? "" : "WHERE j.user_id = ?"} ORDER BY j.id DESC LIMIT 100`).all(...(all ? [] : [req.user.id]));
-  res.json({ jobs: rows });
+  res.json({ jobs: rows.map(withEta) });
 });
 
 router.get("/jobs/:id", (req, res) => {
@@ -244,7 +247,7 @@ admin.post("/machines", (req, res) => {
   res.status(201).json({ machine: publicMachine(id) });
 });
 
-admin.patch("/machines/:id", (req, res) => {
+admin.patch("/machines/:id", wrap(async (req, res) => {
   const m = db.prepare("SELECT * FROM machines WHERE id = ?").get(req.params.id);
   if (!m) return res.status(404).json({ error: "Không tìm thấy máy" });
   const name = req.body.name ?? m.name;
@@ -257,13 +260,12 @@ admin.patch("/machines/:id", (req, res) => {
   }
   const area = configuredArea(req.body, machineArea(m));
   if (!area) return res.status(400).json({ error: areaError() });
-  if (m.enabled && !enabled && machineBusy(m.id)) {
-    return res.status(409).json({ error: "Chờ phiên vẽ kết thúc trước khi tắt quyền kết nối của máy." });
-  }
+  // Tắt giữa phiên: bắt máy dừng ngay, phiên về hàng đợi để vẽ lại từ đầu sau khi kiểm tra giấy.
+  if (m.enabled && !enabled && machineBusy(m.id)) await dispatcher.stopAndRequeue(m.id);
   db.prepare("UPDATE machines SET name = ?, enabled = ?, work_width = ?, work_height = ? WHERE id = ?").run(name, enabled, area.width, area.height, m.id);
   if (m.enabled && !enabled) revokeMachineConnection(m);
   res.json({ machine: publicMachine(m.id) });
-});
+}));
 
 admin.post("/machines/:id/token", (req, res) => {
   const machine = publicMachine(req.params.id);
@@ -347,9 +349,15 @@ admin.post("/users/:id/password", (req, res) => {
 });
 
 admin.get("/queue", (req, res) => {
-  res.json({ jobs: db.prepare(`SELECT j.id, j.machine_id, j.status, j.progress, u.username, d.name AS drawing_name, j.created_at
+  const rows = db.prepare(`SELECT j.id, j.machine_id, j.status, j.progress, u.username, d.name AS drawing_name, d.stats, d.gcode_path AS _gcode_path, j.created_at
     FROM jobs j JOIN users u ON u.id = j.user_id JOIN drawings d ON d.id = j.drawing_id
-    WHERE j.status NOT IN ('COMPLETED','CANCELLED','FAILED') ORDER BY j.machine_id, j.id`).all() });
+    WHERE j.status NOT IN ('COMPLETED','CANCELLED','FAILED') ORDER BY j.machine_id, j.id`).all();
+  // Thời gian vẽ dự kiến của cả bản vẽ (giây) lấy từ thống kê lúc chuyển đổi.
+  res.json({ jobs: rows.map(({ stats, ...job }) => {
+    let seconds = null;
+    try { seconds = Number(JSON.parse(stats).seconds); } catch { /* thống kê hỏng: bỏ qua */ }
+    return { ...withEta(job), total_seconds: Number.isFinite(seconds) && seconds > 0 ? seconds : null };
+  }) });
 });
 
 router.use("/admin", admin);

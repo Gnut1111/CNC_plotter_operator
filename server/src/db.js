@@ -99,6 +99,9 @@ function validPassword(password, min = 12) {
   return typeof password === "string" && password.length >= min && Buffer.byteLength(password) <= 72;
 }
 
+// Token của máy giả lập sim-01 cố định (đặt SIM_TOKEN để đổi), không bị tự đổi khi khởi động.
+const SIM_TOKEN = process.env.SIM_TOKEN || "sim-01-token";
+
 function provision() {
   const password = process.env.ADMIN_PASSWORD;
   const insertUser = db.prepare("INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)");
@@ -112,13 +115,14 @@ function provision() {
       if (config.demoMode) insertUser.run("user", bcrypt.hashSync("user123", 10), "user");
       const insertMachine = db.prepare("INSERT INTO machines (id, name, token, work_width, work_height) VALUES (?, ?, ?, ?, ?)");
       insertMachine.run("cnc-01", "Máy vẽ thật #1", config.demoMode ? "cnc-01-token" : newToken(), config.workArea.width, config.workArea.height);
-      insertMachine.run("sim-01", "Máy vẽ giả lập", config.demoMode ? "sim-01-token" : newToken(), config.workArea.width, config.workArea.height);
+      insertMachine.run("sim-01", "Máy vẽ giả lập", SIM_TOKEN, config.workArea.width, config.workArea.height);
       db.exec("COMMIT");
     } catch (err) {
       db.exec("ROLLBACK");
       throw err;
     }
   }
+  db.prepare("UPDATE machines SET token = ? WHERE id = 'sim-01'").run(SIM_TOKEN);
   if (config.demoMode) return;
 
   if (process.env.PRESERVE_DEMO_PASSWORDS !== "true") {
@@ -137,7 +141,7 @@ function provision() {
     }
   }
   const rotate = db.prepare("UPDATE machines SET token = ? WHERE id = ? AND token = ?");
-  for (const id of ["cnc-01", "sim-01"]) rotate.run(newToken(), id, `${id}-token`);
+  rotate.run(newToken(), "cnc-01", "cnc-01-token");
 }
 provision();
 db.prepare(`UPDATE machines SET work_width = max(1, min(work_width, ?)), work_height = max(1, min(work_height, ?))

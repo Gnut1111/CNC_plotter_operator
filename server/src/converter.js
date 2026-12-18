@@ -31,6 +31,7 @@ const DEFAULTS = {
   drawFeed: MACHINE.drawFeedDefault,
   penUp: MACHINE.penUp,
   penDown: MACHINE.penDown,
+  frame: false, // tuỳ chọn: vẽ khung viền quanh vùng ảnh trước tiên để thử máy
 };
 
 const EVAL_SIZE = 400;
@@ -67,6 +68,8 @@ function normalizeParams(input = {}, workArea) {
   p.travelFeed = p.controlledTravelFeed ?? MACHINE.rapidFeed;
   p.penLiftZ = Math.round(num(input.penLiftZ, 0.1, MACHINE.penLiftMax, DEFAULTS.penLiftZ) * 10) / 10;
   p.penLowerFeed = Math.round(num(input.penLowerFeed, MACHINE.minFeed, MACHINE.penLowerFeedMax, DEFAULTS.penLowerFeed));
+  p.frame = input.frame === true || input.frame === "true";
+  p.trace = true; // bắt buộc: chạy thử (nhấc bút) tới điểm X Y xa nhất, về gốc rồi mới vẽ
   p.penUp = `G0 Z${p.penLiftZ}`;
   p.penDown = `G1 Z0 F${p.penLowerFeed}`;
   return p;
@@ -567,12 +570,31 @@ function toMachinePaths(pxPaths, tf, p, workArea) {
 
 const f = (v) => (Math.round(v * 1000) / 1000).toString();
 
-function toGcode(paths, p) {
+/** Khung viền hình chữ nhật (mm) bao vùng ảnh, nằm trong bàn vẽ; vẽ kín, bắt đầu từ góc dưới trái. */
+function frameRect(tf, workArea) {
+  const clampTo = (v, max) => Math.min(max, Math.max(0, Math.round(v * 1000) / 1000));
+  const x0 = clampTo(tf.offX, workArea.width), x1 = clampTo(tf.offX + tf.w * tf.scale, workArea.width);
+  const y0 = clampTo(tf.offY, workArea.height), y1 = clampTo(tf.offY + tf.h * tf.scale, workArea.height);
+  return x1 - x0 >= 1 && y1 - y0 >= 1
+    ? [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }, { x: x0, y: y0 }]
+    : null;
+}
+
+function toGcode(paths, p, frame = null, trace = false) {
   const lines = ["; Pixel2Plot - CNC_plotter_operator", "G21", "G90", p.penUp];
   const travel = (x, y) => p.controlledTravelFeed === null
     ? `G0 X${f(x)} Y${f(y)}`
     : `G1 X${f(x)} Y${f(y)} F${p.controlledTravelFeed}`;
-  for (const path of paths) {
+  if (trace) {
+    // Chạy thử khi bút đang nhấc: tới điểm X Y lớn nhất của toàn bộ nét, rồi về gốc trước khi vẽ.
+    let maxX = 0, maxY = 0;
+    for (const path of frame ? [frame, ...paths] : paths) {
+      for (const q of path) { maxX = Math.max(maxX, q.x); maxY = Math.max(maxY, q.y); }
+    }
+    lines.push("; Chay thu toi diem xa nhat roi ve goc (chua ha but)", travel(maxX, maxY), travel(0, 0));
+  }
+  if (frame) lines.push("; Khung vien kiem tra may");
+  for (const path of frame ? [frame, ...paths] : paths) {
     const [s, ...rest] = path;
     lines.push(travel(s.x, s.y));
     lines.push(p.penDown);
@@ -824,12 +846,17 @@ async function convert(buffer, input, workArea, { refParams, edits, includePaths
   const used = { ...p, threshold: info.method === "adaptive" ? "adaptive" : info.level, invert: info.invert };
   // refParams: chấm điểm theo một ảnh tham chiếu cố định (để so sánh công bằng giữa các cấu hình)
   const { ref } = await scoringReference(buffer, refParams);
-  const gcode = toGcode(paths, used);
+  // Chấm điểm trên nét vẽ thật; khung viền chỉ để thử máy nên không tính vào điểm.
+  const body = toGcode(paths, used);
+  const frame = used.frame ? frameRect(tf, workArea) : null;
+  const gcode = frame || used.trace ? toGcode(paths, used, frame, used.trace) : body;
   const stats = {
     paths: paths.length,
     lines: gcode.split("\n").length - 1,
     ...estimateGcode(gcode), // thời gian từ chính G-code, mô hình firmware dùng chung
-    ...scoreOutput(gcode, ref, used, workArea),
+    ...scoreOutput(body, ref, used, workArea),
+    frame: Boolean(frame),
+    trace: Boolean(used.trace),
     binarize: info,
     imageSize: [gray.width, gray.height],
     bbox: [tf.offX, tf.offY, tf.offX + gray.width * tf.scale, tf.offY + gray.height * tf.scale].map((v) => Math.round(v * 10) / 10),
@@ -989,14 +1016,15 @@ async function autoTune(buffer, input, workArea, profile = "both", onVerified) {
   for (const { params, metrics } of finalists) {
     if (verified.length && performance.now() >= verifyUntil) { timeLimited = true; break; }
     const gray = grays.get(maxSizeFor(params));
-    const { paths } = buildFromGray(gray, params, workArea);
+    const { paths, tf } = buildFromGray(gray, params, workArea);
     const gcode = toGcode(paths, params);
+    const frame = params.frame ? frameRect(tf, workArea) : null;
     const finalMetrics = scoreOutput(gcode, verifyRef, params, workArea, highDistances);
     if (finalMetrics.score) {
       if (params === legacyLeader?.params) recallFloor = Math.max(0, finalMetrics.inkRecall - 6);
       // Ứng viên đã có G-code thật: thời gian lấy từ mô hình firmware (giống convert()),
       // estimate() theo nét chỉ dùng để lọc sơ bộ ở vòng trước.
-      verified.push({ params, metrics: { ...metrics, ...estimateGcode(gcode), ...finalMetrics } });
+      verified.push({ params, metrics: { ...metrics, ...estimateGcode(frame || params.trace ? toGcode(paths, params, frame, params.trace) : gcode), ...finalMetrics } });
       verifiedCount++;
       if (verifiedCount === 1 || verifiedCount % 4 === 0) onVerified?.(reply(choices()));
     }

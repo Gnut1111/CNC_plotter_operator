@@ -1,8 +1,27 @@
 // Realtime Hub: dùng cùng phiên đăng nhập với REST API.
 const { WebSocketServer } = require("ws");
-const { getSession, requestSessionId, sameOrigin, sessionContext } = require("./sessions");
+const { endSession, getSession, requestSessionId, sameOrigin, sessionContext } = require("./sessions");
 
 const clients = new Set();
+// Đóng hết tab/trình duyệt thì tự đăng xuất sau thời gian chờ. Tải lại trang hay mất mạng
+// ngắn sẽ kết nối lại kịp và giữ phiên.
+const LOGOUT_GRACE_MS = Number(process.env.LOGOUT_GRACE_MS || 30_000);
+const leaveTimers = new Map();
+
+function hasSocket(sessionId) {
+  for (const ws of clients) if (ws.sessionId === sessionId) return true;
+  return false;
+}
+
+function scheduleLogout(sessionId) {
+  if (!sessionId || leaveTimers.has(sessionId)) return;
+  const timer = setTimeout(() => {
+    leaveTimers.delete(sessionId);
+    if (!hasSocket(sessionId)) endSession(sessionId);
+  }, LOGOUT_GRACE_MS);
+  timer.unref();
+  leaveTimers.set(sessionId, timer);
+}
 
 function activeSession(ws) {
   const session = getSession(ws.sessionId);
@@ -32,7 +51,12 @@ function attach(httpServer, trustProxy) {
       return;
     }
     clients.add(ws);
-    ws.on("close", () => clients.delete(ws));
+    clearTimeout(leaveTimers.get(ws.sessionId));
+    leaveTimers.delete(ws.sessionId);
+    ws.on("close", () => {
+      clients.delete(ws);
+      if (!hasSocket(ws.sessionId)) scheduleLogout(ws.sessionId);
+    });
     ws.send(JSON.stringify({ type: "hello" }));
   });
   const timer = setInterval(() => {
