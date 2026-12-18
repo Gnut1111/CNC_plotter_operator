@@ -12,20 +12,23 @@ const { machineArea, validateGcode } = require("./machine-profile");
 
 const ACTIVE = ["SENDING", "READY", "DRAWING", "PAUSED"];
 const FINAL = ["COMPLETED", "CANCELLED", "FAILED"];
+const { withEta } = require("./eta");
 const PAUSABLE = ["SENDING", "READY", "DRAWING"];
 const CONTROL_TARGET = { PAUSE: "PAUSED", RESUME: "DRAWING" };
 const cancelAttempts = new Map();
 const transferStarted = new Map();
 
 function getJob(id) {
-  return db.prepare(`
+  return withEta(db.prepare(`
     SELECT j.*, d.name AS drawing_name, u.username, m.name AS machine_name,
       m.online AS machine_online, m.state AS machine_state, m.needs_inspection,
+      d.gcode_path AS _gcode_path,
+      CASE WHEN json_valid(d.stats) THEN json_extract(d.stats, '$.seconds') END AS total_seconds,
       (SELECT COUNT(*) FROM jobs q WHERE q.machine_id = j.machine_id AND q.id < j.id
         AND q.status IN ('QUEUED','SENDING','READY','DRAWING','PAUSED')) AS ahead
     FROM jobs j JOIN drawings d ON d.id = j.drawing_id
     JOIN users u ON u.id = j.user_id JOIN machines m ON m.id = j.machine_id
-    WHERE j.id = ?`).get(id);
+    WHERE j.id = ?`).get(id));
 }
 
 function logEvent(jobId, event, detail = null) {

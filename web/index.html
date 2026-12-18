@@ -461,6 +461,7 @@
                 <div class="bar"><span id="activeJobBarFill" style="width: 0%"></span></div>
                 <span id="activeJobPercent" class="active-job-pct tabular-nums">0%</span>
               </div>
+              <small id="activeJobEta" class="muted tabular-nums"></small>
               <small id="activeJobNotice" class="muted" role="status"></small>
               <div id="activeJobActions" class="active-job-actions"></div>
             </div>
@@ -581,6 +582,10 @@
                         <label class="check adv-check">
                           <input type="checkbox" name="despeckle" checked />
                           <span>Lọc đốm nhiễu nhỏ</span>
+                        </label>
+                        <label class="check adv-check">
+                          <input type="checkbox" name="frame" />
+                          <span>Vẽ khung viền quanh vùng ảnh trước tiên</span>
                         </label>
                       </div>
 
@@ -761,6 +766,7 @@
                     <th>Trạng thái</th>
                     <th>Vùng vẽ · mm</th>
                     <th>Token</th>
+                    <th>Tiến độ vẽ</th>
                     <th class="col-actions">Thao tác</th>
                   </tr>
                 </thead>

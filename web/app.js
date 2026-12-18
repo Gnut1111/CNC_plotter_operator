@@ -20,6 +20,41 @@ const STATUS_VI = {
   COMPLETED: "Hoàn thành", CANCELLED: "Đã hủy", FAILED: "Lỗi",
   CANCEL_REQUESTED: "Chờ dừng", WAIT_PAPER: "Chờ giấy", INSPECTION: "Chờ kiểm tra máy", IDLE: "Sẵn sàng", OFFLINE: "Mất kết nối", RECEIVING: "Nhận file", HOMING: "Về gốc", ERROR: "Lỗi máy", BOOT: "Khởi động",
 };
+function formatDuration(seconds) {
+  if (seconds < 60) return `${seconds} giây`;
+  const m = Math.round(seconds / 60);
+  return m < 60 ? `${m} phút` : `${Math.floor(m / 60)} giờ ${m % 60} phút`;
+}
+// Mỗi lần nhận tiến độ mới, neo lại "còn bao lâu" rồi đếm ngược theo đồng hồ để số không nhảy
+// giữa hai bản tin (firmware báo mỗi 2%). Server tính phần còn lại từ G-code theo mô hình firmware.
+const etaAnchors = new Map();
+function etaText(job) {
+  const total = Number(job.total_seconds);
+  if (!(total > 0) || ["COMPLETED", "CANCELLED", "FAILED"].includes(job.status)) return "";
+  const pct = Math.min(100, Math.max(0, Number(job.progress) || 0));
+  const now = Date.now();
+  let anchor = etaAnchors.get(job.id);
+  if (!anchor || anchor.pct !== pct || anchor.status !== job.status) {
+    const remaining = Number.isFinite(Number(job.remaining_seconds)) && job.remaining_seconds !== null
+      ? Number(job.remaining_seconds) : total * (1 - pct / 100);
+    anchor = { pct, status: job.status, remaining, at: now };
+    etaAnchors.set(job.id, anchor);
+    if (etaAnchors.size > 50) etaAnchors.delete(etaAnchors.keys().next().value);
+  }
+  if (job.status !== "DRAWING") {
+    anchor.at = now; // tạm dừng, đang gửi hoặc chờ: thời gian không trôi
+    return pct > 0 ? `Còn ~${formatDuration(Math.round(anchor.remaining))}` : `Thời gian vẽ ước tính ~${formatDuration(Math.round(total))}`;
+  }
+  const finishAt = anchor.at + anchor.remaining * 1000;
+  const left = Math.max(0, Math.round((finishAt - now) / 1000));
+  const at = new Date(finishAt).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+  return `Còn ~${formatDuration(left)} · xong lúc ${at}`;
+}
+setInterval(() => {
+  if (!app.session) return;
+  renderActiveJobBar();
+  if (!$("#tab-admin").classList.contains("hidden")) loadAdmin().catch(() => {});
+}, 15000);
 const badge = (s) => `<span class="badge ${esc(s)}">${esc(STATUS_VI[s] || s)}</span>`;
 
 const app = {
@@ -477,7 +512,7 @@ function readParams() {
     widthMm: +form.widthMm.value, heightMm: +form.heightMm.value, detail: +form.detail.value,
     threshold: tm === "manual" ? +form.threshold.value : tm,
     invert: form.invert.value, mode: form.mode.value, smoothing: +form.smoothing.value,
-    despeckle: form.despeckle.checked, penWidthMm: +form.penWidthMm.value,
+    despeckle: form.despeckle.checked, frame: form.frame.checked, penWidthMm: +form.penWidthMm.value,
   };
   if (form.simplifyMm && form.simplifyMm.value !== "") p.simplifyMm = +form.simplifyMm.value;
   if (form.hatchRatio && form.hatchRatio.value !== "") p.hatchRatio = +form.hatchRatio.value;
@@ -694,7 +729,8 @@ function renderActiveJobBar() {
   const fill = $("#activeJobBarFill");
   fill.style.width = `${pct}%`;
   fill.classList.toggle("bar-complete", pct >= 100);
-  $("#activeJobPercent").textContent = `${pct}%`;
+  $("#activeJobPercent").textContent = `${pct.toFixed(1)}%`;
+  $("#activeJobEta").textContent = etaText(current);
 
   const btn = (act, label, cls = "") => `<button type="button" class="small ${cls}" data-quick-job="${current.id}" data-act="${act}">${label}</button>`;
   const canControl = liveConnected && trackingReady && !current.cancel_requested && !current.control_deadline
@@ -1129,6 +1165,7 @@ function applyParams(params) {
   if (form.fillStrategy && params.fillStrategy !== undefined) form.fillStrategy.value = params.fillStrategy;
   if (form.rasterPx && params.rasterPx !== undefined) form.rasterPx.value = params.rasterPx ?? "";
   if (form.despeckle && params.despeckle !== undefined) form.despeckle.checked = params.despeckle;
+  if (form.frame && params.frame !== undefined) form.frame.checked = params.frame;
   if (form.thresholdMode && params.threshold !== undefined) {
     form.thresholdMode.value = params.threshold === "adaptive" ? "adaptive" : "manual";
   }
@@ -1665,9 +1702,23 @@ async function loadAdmin() {
   if ($("#admUsersCount")) $("#admUsersCount").textContent = String(users.length);
   if ($("#admQueueCount")) $("#admQueueCount").textContent = String(jobs.length);
 
+  const machineProgress = (m) => {
+    const mine = jobs.filter((j) => j.machine_id === m.id);
+    const running = mine.find((j) => j.status !== "QUEUED");
+    const waiting = mine.length - (running ? 1 : 0);
+    if (!running) return `<span class="muted">${waiting ? `${waiting} phiên đang chờ` : "Không có phiên"}</span>`;
+    const pct = Math.min(100, Math.max(0, Number(running.progress) || 0));
+    const eta = etaText(running) || "Chưa có ước lượng";
+    return `<div class="adm-progress"><div class="adm-progress-head"><span class="adm-progress-name" title="${esc(running.drawing_name)}">#${running.id} ${esc(running.drawing_name)}</span>
+      <small class="tabular-nums">${pct}%</small></div>
+      <div class="bar"><span style="width:${pct}%" class="${pct >= 100 ? "bar-complete" : ""}"></span></div>
+      <small class="muted tabular-nums">${eta}</small>
+      <small class="muted">${badge(running.status)} ${esc(running.username)}${waiting ? ` · ${waiting} chờ` : ""}</small></div>`;
+  };
   $("#admMachines").innerHTML = machines.map((m) => `<tr>
     <td><code>${esc(m.id)}</code></td><td><strong>${esc(m.name)}</strong></td><td>${badge(m.needs_inspection && m.online ? "INSPECTION" : m.state)}${m.enabled ? "" : " · Tắt"}</td>
     <td class="tabular-nums">${m.work_width}×${m.work_height}</td><td><button type="button" class="small ghost" data-m="${esc(m.id)}" data-a="show-token">Xem token</button></td>
+    <td class="adm-progress-cell">${machineProgress(m)}</td>
     <td class="col-actions"><div class="admin-row-actions">${m.needs_inspection && m.online && m.state === "IDLE"
           ? `<button class="small" data-m="${esc(m.id)}" data-a="inspection">Xác nhận đã kiểm tra máy</button>` : ""}
         <button class="small ghost" data-m="${esc(m.id)}" data-a="home" ${m.enabled && m.online && ["IDLE", "ERROR"].includes(m.state) ? "" : "disabled"}>Về gốc</button>
