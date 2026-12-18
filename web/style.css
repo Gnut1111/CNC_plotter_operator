@@ -3383,6 +3383,13 @@ dialog::backdrop {
   display: none;
 }
 
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
+}
+
 .dialog-notice {
   padding: 10px 18px;
   background: #FFFBEB;

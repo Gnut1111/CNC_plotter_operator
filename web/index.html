@@ -866,6 +866,21 @@
     <div id="jobDetailsBody" class="dialog-body" role="status"></div>
   </dialog>
 
+  <dialog id="jobRequeued" aria-labelledby="jobRequeuedTitle">
+    <div class="dialog-header">
+      <h2 id="jobRequeuedTitle">Bản vẽ sẽ được vẽ lại</h2>
+      <form method="dialog"><button type="submit" class="small ghost">Đóng</button></form>
+    </div>
+    <div class="security-dialog-body">
+      <p id="jobRequeuedSummary"></p>
+      <p id="jobRequeuedNext" class="muted"></p>
+      <div class="dialog-actions">
+        <button type="button" class="small ghost" id="jobRequeuedDetails">Xem phiên</button>
+        <button type="button" class="small primary" id="jobRequeuedOk">Đã hiểu</button>
+      </div>
+    </div>
+  </dialog>
+
   <dialog id="machineToken" aria-labelledby="machineTokenTitle">
     <div class="dialog-header">
       <h2 id="machineTokenTitle">Token MQTT</h2>

@@ -247,7 +247,7 @@ admin.post("/machines", (req, res) => {
   res.status(201).json({ machine: publicMachine(id) });
 });
 
-admin.patch("/machines/:id", (req, res) => {
+admin.patch("/machines/:id", wrap(async (req, res) => {
   const m = db.prepare("SELECT * FROM machines WHERE id = ?").get(req.params.id);
   if (!m) return res.status(404).json({ error: "Không tìm thấy máy" });
   const name = req.body.name ?? m.name;
@@ -260,13 +260,12 @@ admin.patch("/machines/:id", (req, res) => {
   }
   const area = configuredArea(req.body, machineArea(m));
   if (!area) return res.status(400).json({ error: areaError() });
-  if (m.enabled && !enabled && machineBusy(m.id)) {
-    return res.status(409).json({ error: "Chờ phiên vẽ kết thúc trước khi tắt quyền kết nối của máy." });
-  }
+  // Tắt giữa phiên: bắt máy dừng ngay, phiên về hàng đợi để vẽ lại từ đầu sau khi kiểm tra giấy.
+  if (m.enabled && !enabled && machineBusy(m.id)) await dispatcher.stopAndRequeue(m.id);
   db.prepare("UPDATE machines SET name = ?, enabled = ?, work_width = ?, work_height = ? WHERE id = ?").run(name, enabled, area.width, area.height, m.id);
   if (m.enabled && !enabled) revokeMachineConnection(m);
   res.json({ machine: publicMachine(m.id) });
-});
+}));
 
 admin.post("/machines/:id/token", (req, res) => {
   const machine = publicMachine(req.params.id);

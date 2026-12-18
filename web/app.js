@@ -1566,6 +1566,7 @@ const EVENT_VI = {
   CANCELLED_IN_QUEUE: "Đã hủy bản vẽ đang chờ",
   CANCELLED: "Máy xác nhận đã dừng phiên",
   JOB_INTERRUPTED: "Bản vẽ bị gián đoạn, cần kiểm tra giấy tại máy",
+  JOB_REQUEUED: "Bản vẽ bị gián đoạn, sẽ vẽ lại từ đầu sau khi kiểm tra giấy",
 };
 
 function formatTimeOnly(value) {
@@ -1770,7 +1771,10 @@ $("#admMachines").addEventListener("click", async (e) => {
       await api(`/admin/machines/${b.dataset.m}/token`, { method: "POST" });
       toast("Đã cấp token mới", "ok");
     }
-    if (b.dataset.a === "toggle") await api(`/admin/machines/${b.dataset.m}`, { method: "PATCH", json: { enabled: b.dataset.en !== "1" } });
+    if (b.dataset.a === "toggle") {
+      if (b.dataset.en === "1" && !confirm("Tắt máy này ngay? Nếu máy đang vẽ, bản vẽ dở sẽ bị hủy và máy cần được kiểm tra giấy trước khi dùng lại.")) return;
+      await api(`/admin/machines/${b.dataset.m}`, { method: "PATCH", json: { enabled: b.dataset.en !== "1" } });
+    }
     if (session === app.session) await loadAdmin();
   } catch (err) { if (session === app.session) toast(err.message, "err"); }
   finally { b.disabled = false; }
@@ -1945,10 +1949,40 @@ function connectWs() {
           || !$("#tab-jobs").classList.contains("hidden")) refreshJobViews();
     }
     if (type === "job.status") onJobStatus(data);
+    if (type === "job.requeued") showJobRequeued(data);
+    if (type === "job.restarted") showJobRestarted(data);
     if (type === "job.completed") toast(`Phiên #${data.id} (${data.drawing_name}) đã vẽ xong`, "ok", `job-${data.id}-completed`);
     if (type === "job.failed") toast(`Phiên #${data.id}: ${displayJobError(data.error)}`, "err", `job-${data.id}-failed`);
   };
 }
+
+const jobRequeuedDialog = $("#jobRequeued");
+
+function showJobRequeued(job) {
+  jobRequeuedDialog.dataset.jobId = job.id;
+  $("#jobRequeuedSummary").textContent =
+    `Phiên #${job.id} (${job.drawing_name}) bị gián đoạn khi máy ${job.machine_name} đang vẽ. Bản vẽ đã được đưa về đầu hàng đợi và sẽ vẽ lại từ đầu.`;
+  $("#jobRequeuedNext").textContent = app.user?.role === "admin"
+    ? "Thay giấy và đưa máy về vị trí bắt đầu, rồi bấm \"Xác nhận đã kiểm tra máy\" trong Quản trị → Quản lý máy vẽ. Máy sẽ tự vẽ lại ngay sau đó."
+    : "Bạn không cần gửi lại. Máy sẽ tự vẽ lại sau khi người tại máy thay giấy và xác nhận.";
+  $("#jobRequeuedTitle").textContent = "Bản vẽ sẽ được vẽ lại";
+  if (!jobRequeuedDialog.open) jobRequeuedDialog.showModal();
+}
+
+function showJobRestarted(job) {
+  jobRequeuedDialog.dataset.jobId = job.id;
+  $("#jobRequeuedTitle").textContent = "Bản vẽ đang được vẽ lại";
+  $("#jobRequeuedSummary").textContent =
+    `Phiên #${job.id} (${job.drawing_name}) đã được gửi lại cho máy ${job.machine_name} và đang vẽ lại từ đầu.`;
+  $("#jobRequeuedNext").textContent = "Theo dõi tiến độ ở tab Phiên vẽ hoặc bấm Xem phiên.";
+  if (!jobRequeuedDialog.open) jobRequeuedDialog.showModal();
+}
+
+$("#jobRequeuedOk").addEventListener("click", () => jobRequeuedDialog.close());
+$("#jobRequeuedDetails").addEventListener("click", () => {
+  jobRequeuedDialog.close();
+  openJobDetails(Number(jobRequeuedDialog.dataset.jobId));
+});
 
 function onMachineStatus(m) {
   const i = app.machines.findIndex((x) => x.id === m.id);

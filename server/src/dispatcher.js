@@ -121,7 +121,10 @@ async function tryDispatch(machineId) {
   const size = config.transfer.chunkSize;
   const total = Math.ceil(data.length / size);
   transferStarted.set(next.id, Date.now());
-  setJob(next.id, { status: "SENDING", progress: 0 }, "SENDING");
+  const sent = setJob(next.id, { status: "SENDING", progress: 0 }, "SENDING");
+  if (db.prepare("SELECT 1 FROM job_events WHERE job_id = ? AND event = 'JOB_REQUEUED' LIMIT 1").get(next.id)) {
+    realtime.emit("job.restarted", sent, sent.user_id);
+  }
 
   try {
     await publish(topics.cmd(machineId), {
@@ -154,7 +157,12 @@ function onMachineEvent(machineId, msg) {
   const jobId = Number(msg.jobId);
   const job = jobId ? db.prepare("SELECT * FROM jobs WHERE id = ? AND machine_id = ?").get(jobId, machineId) : null;
 
-  if (job && !FINAL.includes(job.status)) {
+  if (job?.status === "QUEUED") {
+    // Phiên đã bị đưa về hàng đợi (máy bị tắt/gián đoạn) nhưng máy vẫn đang chạy file cũ:
+    // bỏ qua tiến độ, bắt máy dừng. Phiên sẽ vẽ lại từ đầu sau khi xác nhận kiểm tra máy.
+    if (msg.event === "CANCELLED") logEvent(jobId, "MACHINE_STOPPED");
+    else if (["RECEIVING", "READY", "DRAWING", "PAUSED"].includes(msg.state)) requestMachineCancel(job);
+  } else if (job && !FINAL.includes(job.status)) {
     switch (msg.event) {
       case "FILE_OK": logEvent(jobId, "FILE_OK"); break;
       case "FILE_ERROR": {
@@ -195,18 +203,49 @@ function onMachineEvent(machineId, msg) {
     if (sending && msg.event !== "READY" && msg.event !== "RECONNECTED"
         && Date.now() - started < config.transfer.fileAckTimeoutMs) return;
     // Explicit empty device state after the previous job was active.
-    db.prepare("UPDATE machines SET needs_inspection = 1 WHERE id = ?").run(machineId);
-    setJob(active.id, {
-      status: "FAILED", error: "Bản vẽ bị gián đoạn. Hàng đợi tạm dừng để người tại máy kiểm tra giấy. Khi máy sẵn sàng, hãy gửi lại bản vẽ để vẽ từ đầu.",
-    }, "JOB_INTERRUPTED");
+    interruptActive(machineId);
     return;
   }
   tryDispatch(machineId);
 }
 
-function onMachineOffline(machineId) {
+/** Phiên bị gián đoạn giữa chừng (mất điện, tắt máy): đưa về hàng đợi để vẽ lại từ đầu sau khi người tại máy kiểm tra giấy. */
+function interruptActive(machineId) {
   const job = activeJob(machineId);
-  if (job) cancelAttempts.delete(job.id);
+  if (!job) return;
+  db.prepare("UPDATE machines SET needs_inspection = 1 WHERE id = ?").run(machineId);
+  transferStarted.delete(job.id);
+  cancelAttempts.delete(job.id);
+  if (job.cancel_requested) return setJob(job.id, { status: "CANCELLED" }, "CANCELLED");
+  setJob(job.id, {
+    status: "QUEUED", progress: 0, started_at: null, error: null, ...clearedControl(),
+  }, "JOB_REQUEUED", "Bị gián đoạn giữa phiên, sẽ vẽ lại từ đầu sau khi kiểm tra giấy");
+  emitQueueChanged(machineId);
+  realtime.emit("job.requeued", getJob(job.id), job.user_id);
+}
+
+/** Tắt máy giữa phiên: gửi CANCEL, đợi máy dừng (tối đa waitMs), rồi đưa phiên về hàng đợi. */
+async function stopAndRequeue(machineId, waitMs = 2000) {
+  const job = activeJob(machineId);
+  if (!job) return;
+  const m = db.prepare("SELECT online FROM machines WHERE id = ?").get(machineId);
+  interruptActive(machineId);
+  if (!m?.online || !client.connected) return;
+  const requeued = db.prepare("SELECT * FROM jobs WHERE id = ?").get(job.id);
+  if (requeued.status !== "QUEUED") return;
+  requestMachineCancel(requeued);
+  const busy = db.prepare("SELECT state FROM machines WHERE id = ?");
+  const until = Date.now() + waitMs;
+  while (Date.now() < until && !["IDLE", "OFFLINE", "ERROR"].includes(busy.get(machineId)?.state)) {
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+function onMachineOffline(machineId) {
+  // Kết nối mới thì gửi lại CANCEL ngay được (cả phiên đang chạy lẫn phiên đã về hàng đợi).
+  for (const { id } of db.prepare(`SELECT id FROM jobs WHERE machine_id = ? AND status IN ('QUEUED', ${ACTIVE.map(() => "?").join(",")})`).all(machineId, ...ACTIVE)) {
+    cancelAttempts.delete(id);
+  }
 }
 
 // ---------------- Job Control ----------------
@@ -255,4 +294,4 @@ function httpError(status, message) {
   return e;
 }
 
-module.exports = { enqueue, tryDispatch, onMachineEvent, onMachineOffline, control, getJob, publish, expireControls };
+module.exports = { enqueue, tryDispatch, onMachineEvent, onMachineOffline, interruptActive, stopAndRequeue, control, getJob, publish, expireControls };

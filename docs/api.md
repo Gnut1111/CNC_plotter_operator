@@ -44,7 +44,7 @@ Trạng thái phiên: `QUEUED → SENDING → READY → DRAWING ⇄ PAUSED → C
 | Method | Path | Mô tả |
 |---|---|---|
 | GET/POST | `/api/admin/machines` | Xem / thêm máy (sinh token MQTT) |
-| PATCH | `/api/admin/machines/:id` | Đổi tên, bật/tắt, vùng vẽ. Tắt quyền kết nối khi máy đang xử lý phiên → 409 |
+| PATCH | `/api/admin/machines/:id` | Đổi tên, bật/tắt, vùng vẽ. Tắt quyền kết nối có hiệu lực ngay; nếu máy đang xử lý phiên thì phiên về hàng đợi để vẽ lại từ đầu sau khi kiểm tra giấy |
 | GET | `/api/admin/machines/:id/token` | Xem token của một máy |
 | POST | `/api/admin/machines/:id/token` | Cấp lại token, ngắt kết nối đã xác thực bằng token cũ. Máy đang xử lý phiên → 409 |
 | POST | `/api/admin/machines/:id/home` | Gửi lệnh về gốc. Máy phải trực tuyến và ở trạng thái rảnh hoặc lỗi, không có phiên đang xử lý. Nếu máy chưa sẵn sàng, trả 409. |
